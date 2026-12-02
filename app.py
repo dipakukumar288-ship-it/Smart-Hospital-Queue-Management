@@ -562,6 +562,7 @@ def api_appointment_status(appointment_id):
             "patients_ahead": patients_ahead,
             "estimated_minutes": estimated_minutes,
             "now_serving": now_serving,
+            "time_limit_minutes": appointment.time_limit_minutes,
         }
     )
 
@@ -654,12 +655,43 @@ def update_appointment_status(appointment_id):
         return redirect_to_dashboard(current_user.role)
 
     appointment.status = new_status
+    auto_called_token = None
     if new_status == "Called":
         appointment.called_at = datetime.now()
     elif new_status == "Completed":
         appointment.completed_at = datetime.now()
+        doc = appointment.doctor
+        # Auto-call earliest Waiting patient if enabled and doctor is not paused
+        if doc and doc.auto_call_next and not doc.is_paused:
+            other_active = Appointment.query.filter(
+                Appointment.doctor_id == doc.id,
+                Appointment.date == appointment.date,
+                Appointment.id != appointment.id,
+                Appointment.status.in_(("Called", "In Consultation")),
+            ).first()
+            if not other_active:
+                next_waiting = (
+                    Appointment.query.filter_by(
+                        doctor_id=doc.id,
+                        date=appointment.date,
+                        status="Waiting",
+                    )
+                    .order_by(Appointment.token_number.asc())
+                    .first()
+                )
+                if next_waiting and can_change(next_waiting.status, "Called"):
+                    next_waiting.status = "Called"
+                    next_waiting.called_at = datetime.now()
+                    auto_called_token = next_waiting.token_number
+
     db.session.commit()
-    flash(f"Token {appointment.token_number} updated to {new_status}.", "success")
+    if auto_called_token:
+        flash(
+            f"Token {appointment.token_number} updated to Completed. Auto-calling {auto_called_token}.",
+            "success",
+        )
+    else:
+        flash(f"Token {appointment.token_number} updated to {new_status}.", "success")
     return redirect_to_dashboard(current_user.role)
 
 
@@ -730,6 +762,89 @@ def consult_patient(appointment_id):
     db.session.commit()
 
     flash(f"Calling {appointment.token_number}", "success")
+    return redirect(url_for("doctor_dashboard"))
+
+
+# Doctor-only: Toggle auto-call next after consultation completion
+@app.route("/doctor/toggle-auto-call", methods=["POST"])
+@role_required("doctor")
+def toggle_auto_call():
+    doctor = current_user.doctor_profile
+    if not doctor:
+        flash("Doctor profile not found.", "danger")
+        return redirect(url_for("doctor_dashboard"))
+
+    doctor.auto_call_next = not doctor.auto_call_next
+    db.session.commit()
+
+    if doctor.auto_call_next:
+        flash("Auto-call next enabled.", "success")
+    else:
+        flash("Auto-call next turned off.", "info")
+    return redirect(url_for("doctor_dashboard"))
+
+
+# Doctor-only: Set consultation time limit on a Called or In Consultation appointment
+@app.route("/queue/set-limit/<int:appointment_id>", methods=["POST"])
+@login_required
+def set_consultation_limit(appointment_id):
+    if current_user.role != "doctor" or not current_user.doctor_profile:
+        flash("Access denied. Only the assigned doctor can set a consultation limit.", "danger")
+        return redirect_to_dashboard(current_user.role)
+
+    appointment = db.session.get(Appointment, appointment_id)
+    if not appointment:
+        flash("Appointment not found.", "danger")
+        return redirect(url_for("doctor_dashboard"))
+
+    if appointment.doctor_id != current_user.doctor_profile.id:
+        flash("Access denied. You can only manage your own appointments.", "danger")
+        return redirect(url_for("doctor_dashboard"))
+
+    if appointment.status not in ("Called", "In Consultation"):
+        flash("Time limit can only be set for a Called or In Consultation patient.", "danger")
+        return redirect(url_for("doctor_dashboard"))
+
+    raw_limit = request.form.get("time_limit_minutes", "").strip()
+    try:
+        limit_minutes = int(raw_limit)
+        if limit_minutes not in (5, 10, 15, 20, 30):
+            raise ValueError
+    except ValueError:
+        flash("Please select a valid time limit (5, 10, 15, 20, or 30 minutes).", "danger")
+        return redirect(url_for("doctor_dashboard"))
+
+    appointment.time_limit_minutes = limit_minutes
+    db.session.commit()
+    flash(f"Consultation time limit set to {limit_minutes} minutes.", "success")
+    return redirect(url_for("doctor_dashboard"))
+
+
+# Doctor-only: Save private doctor notes for an appointment (never exposed to patients)
+@app.route("/queue/notes/<int:appointment_id>", methods=["POST"])
+@login_required
+def save_doctor_notes(appointment_id):
+    if current_user.role != "doctor" or not current_user.doctor_profile:
+        flash("Access denied. Only the assigned doctor can save consultation notes.", "danger")
+        return redirect_to_dashboard(current_user.role)
+
+    appointment = db.session.get(Appointment, appointment_id)
+    if not appointment:
+        flash("Appointment not found.", "danger")
+        return redirect(url_for("doctor_dashboard"))
+
+    if appointment.doctor_id != current_user.doctor_profile.id:
+        flash("Access denied. You can only edit notes for your own appointments.", "danger")
+        return redirect(url_for("doctor_dashboard"))
+
+    notes = request.form.get("doctor_notes", "").strip()
+    if len(notes) > 1000:
+        flash("Doctor notes must be 1000 characters or fewer.", "danger")
+        return redirect(url_for("doctor_dashboard"))
+
+    appointment.doctor_notes = notes or None
+    db.session.commit()
+    flash("Doctor notes saved.", "success")
     return redirect(url_for("doctor_dashboard"))
 
 

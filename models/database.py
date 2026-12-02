@@ -53,6 +53,8 @@ class Doctor(db.Model):
     is_active = db.Column(db.Boolean, nullable=False, default=True)
     # Doctors can pause their queue for a short break
     is_paused = db.Column(db.Boolean, nullable=False, default=False)
+    # Automatically call the next Waiting patient after completing a consultation
+    auto_call_next = db.Column(db.Boolean, nullable=False, default=False)
 
     # Link back to User so doctor.user.name works easily
     user = db.relationship("User", backref=db.backref("doctor_profile", uselist=False))
@@ -79,6 +81,8 @@ class Appointment(db.Model):
     completed_at = db.Column(db.DateTime, nullable=True)
     department = db.Column(db.String(100), nullable=True)
     symptoms = db.Column(db.Text, nullable=True)
+    time_limit_minutes = db.Column(db.Integer, nullable=True)
+    doctor_notes = db.Column(db.Text, nullable=True)
 
     # Relationships to access appointment.patient and appointment.doctor directly
     patient = db.relationship("User", foreign_keys=[patient_id], backref="appointments")

@@ -191,6 +191,8 @@ function initAppointmentTracker() {
     const patientsAheadEl = document.getElementById("appt-patients-ahead");
     const estimatedWaitEl = document.getElementById("appt-estimated-wait");
     const nowServingEl = document.getElementById("appt-now-serving");
+    const limitWrapEl = document.getElementById("appt-time-limit");
+    const limitMinsEl = document.getElementById("appt-limit-mins");
     const calledAlertEl = document.getElementById("called-alert");
     const stateNoteEl = document.getElementById("state-note");
     const dotsEl = document.getElementById("position-dots");
@@ -281,6 +283,14 @@ function initAppointmentTracker() {
             patientsAheadEl.textContent = data.patients_ahead;
             estimatedWaitEl.textContent = `about ${data.estimated_minutes} min`;
             nowServingEl.textContent = data.now_serving || "No one yet";
+            if (limitWrapEl && limitMinsEl) {
+                if (data.time_limit_minutes) {
+                    limitMinsEl.textContent = data.time_limit_minutes;
+                    limitWrapEl.classList.remove("d-none");
+                } else {
+                    limitWrapEl.classList.add("d-none");
+                }
+            }
             renderPositionDots(data.patients_ahead);
             applyTicketState(data.status);
 
@@ -619,18 +629,35 @@ function initBookingQuickDates() {
     });
 }
 
-// Doctor console: live mm:ss consultation timer and N / Space keyboard shortcut
+// Doctor console: live mm:ss consultation timer (with limit warnings) and N / Space shortcut
 function initDoctorConsole() {
     const primaryForm = document.getElementById("doctor-primary-form");
     const timerEl = document.getElementById("consult-timer");
+    const timerWrapEl = document.getElementById("consult-timer-wrap");
+    const timerStatusEl = document.getElementById("consult-timer-status");
 
     if (timerEl) {
+        const limitMinutes = timerWrapEl ? Number(timerWrapEl.dataset.limitMinutes || 10) : 10;
+        const limitSeconds = Math.max(1, limitMinutes) * 60;
         let elapsedSeconds = 0;
+
         setInterval(() => {
             elapsedSeconds += 1;
             const mins = String(Math.floor(elapsedSeconds / 60)).padStart(2, "0");
             const secs = String(elapsedSeconds % 60).padStart(2, "0");
             timerEl.textContent = `${mins}:${secs}`;
+
+            if (timerWrapEl) {
+                if (elapsedSeconds >= limitSeconds) {
+                    timerWrapEl.classList.remove("consult-timer-warn");
+                    timerWrapEl.classList.add("consult-timer-over");
+                    if (timerStatusEl) timerStatusEl.textContent = "Time limit reached";
+                } else if (elapsedSeconds >= limitSeconds * 0.8) {
+                    timerWrapEl.classList.add("consult-timer-warn");
+                    timerWrapEl.classList.remove("consult-timer-over");
+                    if (timerStatusEl) timerStatusEl.textContent = "";
+                }
+            }
         }, 1000);
     }
 

@@ -661,6 +661,17 @@ a:hover {
     padding: 4px 12px;
     font-size: 0.9rem;
     font-weight: 600;
+    transition: background-color 200ms ease, color 200ms ease;
+}
+
+.consult-timer-pill.consult-timer-warn {
+    background-color: #FEF3C7;
+    color: #92400E;
+}
+
+.consult-timer-pill.consult-timer-over {
+    background-color: #FEE2E2;
+    color: #991B1B;
 }
 
 /* Receptionist Icon Buttons */
