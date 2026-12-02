@@ -104,6 +104,7 @@ class ConsultRequest(db.Model):
     # Allowed statuses: "Pending", "Assigned", "Rejected"
     status = db.Column(db.String(20), nullable=False, default="Pending")
     appointment_id = db.Column(db.Integer, db.ForeignKey("appointment.id"), nullable=True)
+    admin_note = db.Column(db.Text, nullable=True)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
 
     # Relationships to patient and assigned appointment

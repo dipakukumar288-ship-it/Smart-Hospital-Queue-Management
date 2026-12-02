@@ -496,9 +496,81 @@ function initAdminDashboard() {
         }
     }
 
+    // Also poll /api/admin/doctors every 10 seconds to update the Live Doctors tab
+    const doctorsApiUrl = appEl.dataset.doctorsApiUrl;
+    const liveDoctorsGrid = document.getElementById("live-doctors-grid");
+    const liveTotalWaitEl = document.getElementById("live-doc-total-waiting");
+    const liveBusiestEl = document.getElementById("live-doc-busiest");
+    const liveOnBreakEl = document.getElementById("live-doc-on-break");
+
+    async function pollLiveDoctors() {
+        if (!doctorsApiUrl || !liveDoctorsGrid) return;
+        try {
+            const response = await fetch(doctorsApiUrl, { headers: { Accept: "application/json" } });
+            if (!response.ok) return;
+            const data = await response.json();
+
+            if (liveTotalWaitEl) liveTotalWaitEl.textContent = data.summary.total_waiting;
+            if (liveBusiestEl) liveBusiestEl.textContent = data.summary.busiest_doctor;
+            if (liveOnBreakEl) liveOnBreakEl.textContent = data.summary.doctors_on_break;
+
+            liveDoctorsGrid.innerHTML = "";
+            data.doctors.forEach((doc) => {
+                const col = document.createElement("div");
+                col.className = "col-12 col-md-6 col-lg-4";
+
+                const loadCls = doc.load_level === "Low"
+                    ? "load-card-low"
+                    : (doc.load_level === "Medium" ? "load-card-medium" : "load-card-high");
+                const loadBadge = doc.load_level === "Low"
+                    ? "status-completed"
+                    : (doc.load_level === "Medium" ? "status-waiting" : "status-skipped");
+
+                const breakHtml = doc.is_paused
+                    ? '<div class="mb-2"><span class="status-badge status-waiting"><i class="fa-solid fa-pause" aria-hidden="true"></i><span>On break</span></span></div>'
+                    : "";
+
+                col.innerHTML = `
+                    <div class="card h-100 ${loadCls}">
+                        <div class="card-body">
+                            <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+                                <div>
+                                    <h2 class="h6 fw-bold mb-1">${escapeHTML(doc.doctor_name)}</h2>
+                                    <div class="small text-muted">${escapeHTML(doc.department)} &bull; Room ${escapeHTML(doc.room_no)}</div>
+                                </div>
+                                <span class="status-badge ${loadBadge}">${escapeHTML(doc.load_level)}</span>
+                            </div>
+                            ${breakHtml}
+                            <div class="small mb-2">
+                                Now serving: <strong class="token-text text-primary">${escapeHTML(doc.now_serving || "None")}</strong>
+                            </div>
+                            <div class="small text-muted mb-2">
+                                Waiting: <strong class="token-text">${doc.waiting_count}</strong> |
+                                Seen: <strong class="token-text">${doc.seen_count}</strong> |
+                                Skipped: <strong class="token-text">${doc.skipped_count}</strong> |
+                                Cancelled: <strong class="token-text">${doc.cancelled_count}</strong>
+                            </div>
+                            <div class="small text-muted">
+                                Done: <strong class="token-text">${doc.percent_done}%</strong> &bull;
+                                Longest wait: <strong class="token-text">${doc.longest_wait_minutes} min</strong>
+                            </div>
+                        </div>
+                    </div>
+                `;
+                liveDoctorsGrid.appendChild(col);
+            });
+        } catch (err) {
+            // Keep existing cards on transient errors
+        }
+    }
+
     // Fetch on load, then every 10 seconds
     pollAdminStats();
-    setInterval(pollAdminStats, 10000);
+    pollLiveDoctors();
+    setInterval(() => {
+        pollAdminStats();
+        pollLiveDoctors();
+    }, 10000);
 }
 
 // Initialize and auto-dismiss flashed Bootstrap toasts after 5 seconds
@@ -681,6 +753,79 @@ function initDoctorConsole() {
     }
 }
 
+// Admin tab hash persistence, Patients search/filter, and expandable history rows
+function initAdminTabsAndPatients() {
+    const tabList = document.getElementById("adminTabs");
+    if (tabList && typeof bootstrap !== "undefined" && bootstrap.Tab) {
+        if (window.location.hash) {
+            const targetBtn = tabList.querySelector(`[data-bs-target="${window.location.hash}"]`);
+            if (targetBtn) {
+                bootstrap.Tab.getOrCreateInstance(targetBtn).show();
+            }
+        }
+        tabList.querySelectorAll('[data-bs-toggle="pill"]').forEach((btn) => {
+            btn.addEventListener("shown.bs.tab", (event) => {
+                const target = event.target.getAttribute("data-bs-target");
+                if (target && history.replaceState) {
+                    history.replaceState(null, "", target);
+                }
+            });
+        });
+    }
+
+    const searchInput = document.getElementById("patient-search");
+    const chipContainer = document.getElementById("patient-filter-chips");
+    const patientRows = document.querySelectorAll("[data-patient-row]");
+    if (patientRows.length === 0) return;
+
+    let activeBucket = "all";
+
+    function filterPatients() {
+        const query = searchInput ? searchInput.value.trim().toLowerCase() : "";
+        patientRows.forEach((row) => {
+            const name = row.dataset.name || "";
+            const phone = row.dataset.phone || "";
+            const token = row.dataset.token || "";
+            const bucket = row.dataset.statusBucket || "";
+
+            const matchesQuery = !query || name.includes(query) || phone.includes(query) || token.includes(query);
+            const matchesBucket = activeBucket === "all" || bucket === activeBucket;
+            const visible = matchesQuery && matchesBucket;
+
+            row.classList.toggle("d-none", !visible);
+            if (!visible && row.dataset.detailId) {
+                const detailRow = document.getElementById(row.dataset.detailId);
+                if (detailRow) detailRow.classList.add("d-none");
+            }
+        });
+    }
+
+    if (searchInput) {
+        searchInput.addEventListener("input", filterPatients);
+    }
+
+    if (chipContainer) {
+        chipContainer.querySelectorAll("[data-filter-bucket]").forEach((chip) => {
+            chip.addEventListener("click", () => {
+                chipContainer.querySelectorAll("[data-filter-bucket]").forEach((c) => c.classList.remove("active"));
+                chip.classList.add("active");
+                activeBucket = chip.dataset.filterBucket || "all";
+                filterPatients();
+            });
+        });
+    }
+
+    patientRows.forEach((row) => {
+        row.addEventListener("click", (event) => {
+            if (event.target.closest("form, button, select, input, a")) return;
+            const detailEl = document.getElementById(row.dataset.detailId || "");
+            if (detailEl) {
+                detailEl.classList.toggle("d-none");
+            }
+        });
+    });
+}
+
 document.addEventListener("DOMContentLoaded", () => {
     initFlashToasts();
     initConfirmDialogs();
@@ -692,4 +837,5 @@ document.addEventListener("DOMContentLoaded", () => {
     initAppointmentTracker();
     initDoctorConsole();
     initAdminDashboard();
+    initAdminTabsAndPatients();
 });

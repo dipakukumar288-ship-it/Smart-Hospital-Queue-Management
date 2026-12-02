@@ -3,7 +3,25 @@
 {% block title %}Admin Dashboard - Smart Hospital{% endblock %}
 
 {% block content %}
-<div id="admin-dashboard-app" data-api-url="{{ url_for('api_admin_stats') }}">
+{% set badge_meta = {
+    'Waiting': ('status-waiting', 'fa-clock'),
+    'Called': ('status-called', 'fa-bell'),
+    'In Consultation': ('status-inconsultation', 'fa-stethoscope'),
+    'Completed': ('status-completed', 'fa-check'),
+    'Cancelled': ('status-cancelled', 'fa-xmark'),
+    'Skipped': ('status-skipped', 'fa-forward')
+} %}
+{% set req_badge_meta = {
+    'Pending': ('status-waiting', 'fa-clock'),
+    'Assigned': ('status-completed', 'fa-check'),
+    'Rejected': ('status-skipped', 'fa-xmark')
+} %}
+
+<div
+    id="admin-dashboard-app"
+    data-api-url="{{ url_for('api_admin_stats') }}"
+    data-doctors-api-url="{{ url_for('api_admin_doctors') }}"
+>
     <!-- Welcome Header with Live Indicator -->
     <div class="card mb-4">
         <div class="card-body d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2">
@@ -27,7 +45,7 @@
     </div>
 
     <!-- Admin Navigation Tabs -->
-    <ul class="nav nav-pills admin-pills gap-2 mb-4" id="adminTabs" role="tablist">
+    <ul class="nav nav-pills admin-pills flex-wrap gap-2 mb-4" id="adminTabs" role="tablist">
         <li class="nav-item" role="presentation">
             <button
                 class="nav-link active"
@@ -41,6 +59,54 @@
             >
                 <i class="fa-solid fa-chart-pie" aria-hidden="true"></i>
                 <span>Overview</span>
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button
+                class="nav-link"
+                id="live-doctors-tab"
+                data-bs-toggle="pill"
+                data-bs-target="#tab-live-doctors"
+                type="button"
+                role="tab"
+                aria-controls="tab-live-doctors"
+                aria-selected="false"
+            >
+                <i class="fa-solid fa-heart-pulse" aria-hidden="true"></i>
+                <span>Live Doctors</span>
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button
+                class="nav-link"
+                id="requests-tab"
+                data-bs-toggle="pill"
+                data-bs-target="#tab-requests"
+                type="button"
+                role="tab"
+                aria-controls="tab-requests"
+                aria-selected="false"
+            >
+                <i class="fa-solid fa-inbox" aria-hidden="true"></i>
+                <span>Requests</span>
+                {% if pending_requests | length > 0 %}
+                    <span class="badge bg-danger ms-1">{{ pending_requests | length }}</span>
+                {% endif %}
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button
+                class="nav-link"
+                id="patients-tab"
+                data-bs-toggle="pill"
+                data-bs-target="#tab-patients"
+                type="button"
+                role="tab"
+                aria-controls="tab-patients"
+                aria-selected="false"
+            >
+                <i class="fa-solid fa-bed-pulse" aria-hidden="true"></i>
+                <span>Patients</span>
             </button>
         </li>
         <li class="nav-item" role="presentation">
@@ -176,7 +242,368 @@
             </div>
         </div>
 
-        <!-- TAB 2: DOCTORS -->
+        <!-- TAB 2: LIVE DOCTORS -->
+        <div class="tab-pane fade" id="tab-live-doctors" role="tabpanel" aria-labelledby="live-doctors-tab">
+            <!-- Summary Strip -->
+            <div class="card mb-4">
+                <div class="card-body">
+                    <div class="row text-center g-3">
+                        <div class="col-12 col-md-4">
+                            <div class="text-muted small">Total Waiting</div>
+                            <div id="live-doc-total-waiting" class="token-text h4 fw-bold mb-0">
+                                {{ live_doctors.summary.total_waiting }}
+                            </div>
+                        </div>
+                        <div class="col-12 col-md-4">
+                            <div class="text-muted small">Busiest Doctor</div>
+                            <div id="live-doc-busiest" class="h5 fw-bold mb-0">
+                                {{ live_doctors.summary.busiest_doctor }}
+                            </div>
+                        </div>
+                        <div class="col-12 col-md-4">
+                            <div class="text-muted small">Doctors on Break</div>
+                            <div id="live-doc-on-break" class="token-text h4 fw-bold mb-0">
+                                {{ live_doctors.summary.doctors_on_break }}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Live Doctor Cards Grid -->
+            <div id="live-doctors-grid" class="row g-4">
+                {% for doc in live_doctors.doctors %}
+                    {% set load_cls = 'load-card-low' if doc.load_level == 'Low' else ('load-card-medium' if doc.load_level == 'Medium' else 'load-card-high') %}
+                    {% set load_badge = 'status-completed' if doc.load_level == 'Low' else ('status-waiting' if doc.load_level == 'Medium' else 'status-skipped') %}
+                    <div class="col-12 col-md-6 col-lg-4">
+                        <div class="card h-100 {{ load_cls }}">
+                            <div class="card-body">
+                                <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+                                    <div>
+                                        <h2 class="h6 fw-bold mb-1">{{ doc.doctor_name }}</h2>
+                                        <div class="small text-muted">{{ doc.department }} &bull; Room {{ doc.room_no }}</div>
+                                    </div>
+                                    <span class="status-badge {{ load_badge }}">{{ doc.load_level }}</span>
+                                </div>
+
+                                {% if doc.is_paused %}
+                                    <div class="mb-2">
+                                        <span class="status-badge status-waiting">
+                                            <i class="fa-solid fa-pause" aria-hidden="true"></i>
+                                            <span>On break</span>
+                                        </span>
+                                    </div>
+                                {% endif %}
+
+                                <div class="small mb-2">
+                                    Now serving:
+                                    <strong class="token-text text-primary">{{ doc.now_serving or 'None' }}</strong>
+                                </div>
+
+                                <div class="small text-muted mb-2">
+                                    Waiting: <strong class="token-text">{{ doc.waiting_count }}</strong> |
+                                    Seen: <strong class="token-text">{{ doc.seen_count }}</strong> |
+                                    Skipped: <strong class="token-text">{{ doc.skipped_count }}</strong> |
+                                    Cancelled: <strong class="token-text">{{ doc.cancelled_count }}</strong>
+                                </div>
+
+                                <div class="small text-muted">
+                                    Done: <strong class="token-text">{{ doc.percent_done }}%</strong> &bull;
+                                    Longest wait: <strong class="token-text">{{ doc.longest_wait_minutes }} min</strong>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                {% endfor %}
+            </div>
+        </div>
+
+        <!-- TAB 3: REQUESTS -->
+        <div class="tab-pane fade" id="tab-requests" role="tabpanel" aria-labelledby="requests-tab">
+            <!-- Pending Requests -->
+            <div class="card mb-4">
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <h2 class="h5 fw-bold mb-0">Pending Requests</h2>
+                    <span class="role-pill">{{ pending_requests | length }} pending</span>
+                </div>
+                <div class="card-body">
+                    {% if pending_requests %}
+                        <div class="d-flex flex-column gap-3">
+                            {% for item in pending_requests %}
+                                {% set req = item.req %}
+                                <div class="p-3 rounded-3 border {% if item.is_overdue %}border-warning bg-warning-subtle{% else %}bg-white{% endif %}">
+                                    <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+                                        <div>
+                                            <h3 class="h6 fw-bold mb-1">
+                                                {{ req.patient.name }}
+                                                <span class="text-muted fw-normal small">({{ req.patient.phone }})</span>
+                                            </h3>
+                                            <span class="role-pill">{{ req.department }}</span>
+                                        </div>
+                                        <div class="text-end small text-muted">
+                                            <div>{{ req.created_at.strftime('%Y-%m-%d %H:%M') }}</div>
+                                            <div class="fw-semibold">{{ item.wait_minutes }} min ago</div>
+                                        </div>
+                                    </div>
+
+                                    <p class="small mb-3">{{ req.symptoms }}</p>
+
+                                    <div class="row g-2 align-items-end">
+                                        <!-- Assign Form -->
+                                        <div class="col-12 col-lg-7">
+                                            <form method="POST" action="{{ url_for('admin_assign_request', req_id=req.id) }}" class="row g-2 align-items-end">
+                                                <div class="col-12 col-sm-6">
+                                                    <label for="assign-doc-{{ req.id }}" class="form-label small fw-semibold mb-1">Assign Doctor</label>
+                                                    <select id="assign-doc-{{ req.id }}" name="doctor_id" class="form-select" required>
+                                                        {% for doc in item.ordered_doctors %}
+                                                            <option value="{{ doc.id }}">
+                                                                {{ doc.user.name }}, Room {{ doc.room_no }}, {{ waiting_counts.get(doc.id, 0) }} waiting today
+                                                            </option>
+                                                        {% endfor %}
+                                                    </select>
+                                                </div>
+                                                <div class="col-7 col-sm-4">
+                                                    <label for="assign-date-{{ req.id }}" class="form-label small fw-semibold mb-1">Date</label>
+                                                    <input
+                                                        type="date"
+                                                        id="assign-date-{{ req.id }}"
+                                                        name="date"
+                                                        class="form-control"
+                                                        value="{{ today_str }}"
+                                                        min="{{ today_str }}"
+                                                        required
+                                                    >
+                                                </div>
+                                                <div class="col-5 col-sm-2">
+                                                    <button type="submit" class="btn btn-primary w-100">Assign</button>
+                                                </div>
+                                            </form>
+                                        </div>
+
+                                        <!-- Reject Form -->
+                                        <div class="col-12 col-lg-5">
+                                            <form
+                                                method="POST"
+                                                action="{{ url_for('admin_reject_request', req_id=req.id) }}"
+                                                data-confirm="Reject this request?"
+                                                class="row g-2 align-items-end"
+                                            >
+                                                <div class="col-8">
+                                                    <label for="reject-note-{{ req.id }}" class="form-label small fw-semibold mb-1">Reason (optional)</label>
+                                                    <input
+                                                        type="text"
+                                                        id="reject-note-{{ req.id }}"
+                                                        name="admin_note"
+                                                        class="form-control"
+                                                        maxlength="300"
+                                                        placeholder="Reason for patient"
+                                                    >
+                                                </div>
+                                                <div class="col-4">
+                                                    <button type="submit" class="btn btn-outline-danger w-100">Reject</button>
+                                                </div>
+                                            </form>
+                                        </div>
+                                    </div>
+                                </div>
+                            {% endfor %}
+                        </div>
+                    {% else %}
+                        <p class="text-muted mb-0">No pending doctor requests right now.</p>
+                    {% endif %}
+                </div>
+            </div>
+
+            <!-- Request History (Last 20) -->
+            <div class="card">
+                <div class="card-header">
+                    <h2 class="h5 fw-bold mb-0">Request History (Last 20)</h2>
+                </div>
+                <div class="card-body">
+                    {% if history_requests %}
+                        <div class="table-responsive">
+                            <table class="table table-hover align-middle mb-0">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th>Patient</th>
+                                        <th>Department</th>
+                                        <th>Status</th>
+                                        <th>Token / Doctor</th>
+                                        <th>Note</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for req in history_requests %}
+                                        {% set r_cls, r_icon = req_badge_meta.get(req.status, ('status-cancelled', 'fa-circle-info')) %}
+                                        <tr>
+                                            <td class="fw-medium">{{ req.patient.name }}</td>
+                                            <td>{{ req.department }}</td>
+                                            <td>
+                                                <span class="status-badge {{ r_cls }}">
+                                                    <i class="fa-solid {{ r_icon }}" aria-hidden="true"></i>
+                                                    <span>{{ req.status }}</span>
+                                                </span>
+                                            </td>
+                                            <td>
+                                                {% if req.appointment %}
+                                                    <span class="token-text fw-bold text-primary">{{ req.appointment.token_number }}</span>
+                                                    &mdash; {{ req.appointment.doctor.user.name }}
+                                                {% else %}
+                                                    <span class="text-muted">&mdash;</span>
+                                                {% endif %}
+                                            </td>
+                                            <td class="small text-muted">{{ req.admin_note or '—' }}</td>
+                                        </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    {% else %}
+                        <p class="text-muted mb-0">No handled requests yet.</p>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+
+        <!-- TAB 4: PATIENTS -->
+        <div class="tab-pane fade" id="tab-patients" role="tabpanel" aria-labelledby="patients-tab">
+            <div class="card">
+                <div class="card-header">
+                    <h2 class="h5 fw-bold mb-0">Patients Directory</h2>
+                </div>
+                <div class="card-body">
+                    <div class="row g-3 align-items-center mb-3">
+                        <div class="col-12 col-md-5">
+                            <label for="patient-search" class="form-label visually-hidden">Search patients</label>
+                            <input
+                                type="search"
+                                id="patient-search"
+                                class="form-control"
+                                placeholder="Search by name, phone, or token..."
+                            >
+                        </div>
+                        <div class="col-12 col-md-7">
+                            <div class="filter-chips" id="patient-filter-chips">
+                                <button type="button" class="filter-chip active" data-filter-bucket="all">All</button>
+                                <button type="button" class="filter-chip" data-filter-bucket="waiting">Waiting</button>
+                                <button type="button" class="filter-chip" data-filter-bucket="in_room">In room</button>
+                                <button type="button" class="filter-chip" data-filter-bucket="completed">Completed</button>
+                                <button type="button" class="filter-chip" data-filter-bucket="none">No booking today</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle mb-0" id="admin-patients-table">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Name</th>
+                                    <th>Phone</th>
+                                    <th>Token</th>
+                                    <th>Doctor</th>
+                                    <th>Department</th>
+                                    <th>Status</th>
+                                    <th>Symptoms</th>
+                                    <th>Reassign</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for row in patients_rows %}
+                                    {% set p = row.user %}
+                                    {% set appt = row.today_appt %}
+                                    <tr
+                                        class="patient-row-toggle"
+                                        data-patient-row
+                                        data-name="{{ p.name | lower }}"
+                                        data-phone="{{ p.phone | lower }}"
+                                        data-token="{{ (appt.token_number if appt else '') | lower }}"
+                                        data-status-bucket="{{ row.bucket }}"
+                                        data-detail-id="patient-detail-{{ p.id }}"
+                                    >
+                                        <td class="fw-semibold">{{ p.name }}</td>
+                                        <td class="text-muted small">{{ p.phone }}</td>
+                                        <td class="token-text fw-bold text-primary">
+                                            {{ appt.token_number if appt else '—' }}
+                                        </td>
+                                        <td>{{ appt.doctor.user.name if appt else '—' }}</td>
+                                        <td>{{ (appt.department or appt.doctor.specialization) if appt else '—' }}</td>
+                                        <td>
+                                            {% if appt %}
+                                                {% set p_cls, p_icon = badge_meta.get(appt.status, ('status-cancelled', 'fa-circle-info')) %}
+                                                <span class="status-badge {{ p_cls }}">
+                                                    <i class="fa-solid {{ p_icon }}" aria-hidden="true"></i>
+                                                    <span>{{ appt.status }}</span>
+                                                </span>
+                                            {% elif row.has_pending_request %}
+                                                <span class="status-badge status-waiting">
+                                                    <i class="fa-solid fa-clock" aria-hidden="true"></i>
+                                                    <span>Request pending</span>
+                                                </span>
+                                            {% else %}
+                                                <span class="text-muted small">No booking</span>
+                                            {% endif %}
+                                        </td>
+                                        <td class="small text-muted">
+                                            {% if appt and appt.symptoms %}
+                                                {{ appt.symptoms[:40] }}{% if appt.symptoms | length > 40 %}...{% endif %}
+                                            {% else %}
+                                                &mdash;
+                                            {% endif %}
+                                        </td>
+                                        <td>
+                                            {% if appt and appt.status == 'Waiting' %}
+                                                <form
+                                                    method="POST"
+                                                    action="{{ url_for('admin_reassign_appointment', appointment_id=appt.id) }}"
+                                                    data-confirm="Move this patient to another doctor?"
+                                                    class="d-flex gap-2 align-items-center"
+                                                >
+                                                    <label for="reassign-{{ appt.id }}" class="visually-hidden">New doctor</label>
+                                                    <select id="reassign-{{ appt.id }}" name="doctor_id" class="form-select form-select-sm" required>
+                                                        {% for doc in active_doctors %}
+                                                            {% if doc.id != appt.doctor_id %}
+                                                                <option value="{{ doc.id }}">{{ doc.user.name }}</option>
+                                                            {% endif %}
+                                                        {% endfor %}
+                                                    </select>
+                                                    <button type="submit" class="btn btn-outline-primary btn-sm">Reassign</button>
+                                                </form>
+                                            {% else %}
+                                                <span class="text-muted small">&mdash;</span>
+                                            {% endif %}
+                                        </td>
+                                    </tr>
+                                    <!-- Expandable Last 5 Appointments Row -->
+                                    <tr id="patient-detail-{{ p.id }}" class="d-none bg-light">
+                                        <td colspan="8">
+                                            <div class="p-2">
+                                                <div class="small fw-bold mb-2">Last 5 Appointments &mdash; {{ p.name }}</div>
+                                                {% if row.last_5 %}
+                                                    <div class="d-flex flex-wrap gap-2">
+                                                        {% for h in row.last_5 %}
+                                                            <span class="badge bg-white text-dark border p-2">
+                                                                {{ h.date.strftime('%Y-%m-%d') }} &bull;
+                                                                {{ h.doctor.user.name }} &bull;
+                                                                <span class="token-text fw-bold">{{ h.token_number }}</span> &bull;
+                                                                {{ h.status }}
+                                                            </span>
+                                                        {% endfor %}
+                                                    </div>
+                                                {% else %}
+                                                    <span class="small text-muted">No appointment history.</span>
+                                                {% endif %}
+                                            </div>
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- TAB 5: DOCTORS -->
         <div class="tab-pane fade" id="tab-doctors" role="tabpanel" aria-labelledby="doctors-tab">
             <div class="card mb-4">
                 <div class="card-header">
@@ -281,7 +708,7 @@
             </div>
         </div>
 
-        <!-- TAB 3: USERS -->
+        <!-- TAB 6: USERS -->
         <div class="tab-pane fade" id="tab-users" role="tabpanel" aria-labelledby="users-tab">
             <div class="card">
                 <div class="card-header">

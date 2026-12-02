@@ -27,6 +27,7 @@ from utils import (
     estimate_wait,
     generate_token,
     get_admin_stats,
+    get_live_doctors_stats,
 )
 
 # Create the Flask application instance
@@ -1004,14 +1005,94 @@ def add_walkin():
 @role_required("admin")
 def admin_dashboard():
     today = date.today()
+    now = datetime.now()
     stats = get_admin_stats(today)
+    live_doctors = get_live_doctors_stats(today)
     doctors_list = Doctor.query.join(User).order_by(Doctor.prefix.asc()).all()
+    active_doctors = [doc for doc in doctors_list if doc.is_active]
+    waiting_counts = {item["doctor_id"]: item["waiting_count"] for item in live_doctors["doctors"]}
     users_list = User.query.order_by(User.id.asc()).all()
+
+    # Pending and recent history of ConsultRequests
+    pending_raw = (
+        ConsultRequest.query.filter_by(status="Pending")
+        .order_by(ConsultRequest.created_at.asc(), ConsultRequest.id.asc())
+        .all()
+    )
+    pending_requests = []
+    pending_patient_ids = set()
+    for req in pending_raw:
+        wait_mins = max(0, round((now - req.created_at).total_seconds() / 60)) if req.created_at else 0
+        dept_doctors = [d for d in active_doctors if d.specialization == req.department]
+        other_doctors = [d for d in active_doctors if d.specialization != req.department]
+        pending_requests.append(
+            {
+                "req": req,
+                "wait_minutes": wait_mins,
+                "is_overdue": wait_mins > 15,
+                "ordered_doctors": dept_doctors + other_doctors,
+            }
+        )
+        pending_patient_ids.add(req.patient_id)
+
+    history_requests = (
+        ConsultRequest.query.filter(ConsultRequest.status.in_(("Assigned", "Rejected")))
+        .order_by(ConsultRequest.created_at.desc(), ConsultRequest.id.desc())
+        .limit(20)
+        .all()
+    )
+
+    # Patients directory with today's status and last 5 appointments
+    patient_users = [u for u in users_list if u.role == "patient"]
+    all_appts = (
+        Appointment.query.order_by(Appointment.date.desc(), Appointment.id.desc()).all()
+    )
+    appts_by_patient = {}
+    for appt in all_appts:
+        appts_by_patient.setdefault(appt.patient_id, []).append(appt)
+
+    patients_rows = []
+    for p_user in patient_users:
+        p_appts = appts_by_patient.get(p_user.id, [])
+        today_appts = [a for a in p_appts if a.date == today]
+        today_active = next(
+            (a for a in today_appts if a.status in ACTIVE_QUEUE_STATUSES),
+            today_appts[0] if today_appts else None,
+        )
+
+        if today_active is None or today_active.status == "Cancelled":
+            bucket = "none"
+        elif today_active.status == "Waiting":
+            bucket = "waiting"
+        elif today_active.status in ("Called", "In Consultation"):
+            bucket = "in_room"
+        elif today_active.status == "Completed":
+            bucket = "completed"
+        else:
+            bucket = "other"
+
+        patients_rows.append(
+            {
+                "user": p_user,
+                "today_appt": today_active,
+                "bucket": bucket,
+                "has_pending_request": (today_active is None or today_active.status == "Cancelled")
+                and (p_user.id in pending_patient_ids),
+                "last_5": p_appts[:5],
+            }
+        )
+
     return render_template(
         "admin/dashboard.html",
         stats=stats,
+        live_doctors=live_doctors,
         doctors=doctors_list,
+        active_doctors=active_doctors,
+        waiting_counts=waiting_counts,
         users=users_list,
+        pending_requests=pending_requests,
+        history_requests=history_requests,
+        patients_rows=patients_rows,
         today_str=today.isoformat(),
     )
 
@@ -1023,6 +1104,156 @@ def api_admin_stats():
     if current_user.role != "admin":
         return jsonify({"error": "Access denied."}), 403
     return jsonify(get_admin_stats(date.today()))
+
+
+# API: Live doctor cards & summary counts (admin only, no patient names)
+@app.route("/api/admin/doctors")
+@login_required
+def api_admin_doctors():
+    if current_user.role != "admin":
+        return jsonify({"error": "Access denied."}), 403
+    return jsonify(get_live_doctors_stats(date.today()))
+
+
+# Admin-only: Assign a Pending ConsultRequest to an active doctor and create an Appointment
+@app.route("/admin/requests/<int:req_id>/assign", methods=["POST"])
+@role_required("admin")
+def admin_assign_request(req_id):
+    consult_req = db.session.get(ConsultRequest, req_id)
+    if not consult_req or consult_req.status != "Pending":
+        flash("Request not found or no longer pending.", "danger")
+        return redirect(url_for("admin_dashboard") + "#tab-requests")
+
+    doctor_id_raw = request.form.get("doctor_id", "").strip()
+    date_str = request.form.get("date", "").strip() or date.today().isoformat()
+
+    try:
+        doctor = db.session.get(Doctor, int(doctor_id_raw))
+    except ValueError:
+        doctor = None
+
+    if not doctor or not doctor.is_active:
+        flash("Selected doctor is invalid or inactive.", "danger")
+        return redirect(url_for("admin_dashboard") + "#tab-requests")
+
+    try:
+        appt_date = date.fromisoformat(date_str)
+    except ValueError:
+        flash("Please choose a valid appointment date.", "danger")
+        return redirect(url_for("admin_dashboard") + "#tab-requests")
+
+    if appt_date < date.today():
+        flash("Appointment date cannot be in the past.", "danger")
+        return redirect(url_for("admin_dashboard") + "#tab-requests")
+
+    existing_booking = Appointment.query.filter(
+        Appointment.patient_id == consult_req.patient_id,
+        Appointment.doctor_id == doctor.id,
+        Appointment.date == appt_date,
+        Appointment.status != "Cancelled",
+    ).first()
+    if existing_booking:
+        flash("This patient already has an active booking with that doctor on that date.", "danger")
+        return redirect(url_for("admin_dashboard") + "#tab-requests")
+
+    token = generate_token(doctor, appt_date)
+    new_appt = Appointment(
+        patient_id=consult_req.patient_id,
+        doctor_id=doctor.id,
+        date=appt_date,
+        token_number=token,
+        status="Waiting",
+        department=consult_req.department,
+        symptoms=consult_req.symptoms,
+    )
+    db.session.add(new_appt)
+    db.session.flush()
+
+    consult_req.status = "Assigned"
+    consult_req.appointment_id = new_appt.id
+    db.session.commit()
+
+    flash(f"Assigned token {token} to {consult_req.patient.name}.", "success")
+    return redirect(url_for("admin_dashboard") + "#tab-requests")
+
+
+# Admin-only: Reject a Pending ConsultRequest with optional reason
+@app.route("/admin/requests/<int:req_id>/reject", methods=["POST"])
+@role_required("admin")
+def admin_reject_request(req_id):
+    consult_req = db.session.get(ConsultRequest, req_id)
+    if not consult_req or consult_req.status != "Pending":
+        flash("Request not found or no longer pending.", "danger")
+        return redirect(url_for("admin_dashboard") + "#tab-requests")
+
+    admin_note = request.form.get("admin_note", "").strip()
+    if len(admin_note) > 300:
+        flash("Rejection reason must be 300 characters or fewer.", "danger")
+        return redirect(url_for("admin_dashboard") + "#tab-requests")
+
+    consult_req.status = "Rejected"
+    consult_req.admin_note = admin_note or None
+    db.session.commit()
+
+    flash("Request rejected.", "info")
+    return redirect(url_for("admin_dashboard") + "#tab-requests")
+
+
+# Admin-only: Reassign a Waiting appointment (today or later) to another active doctor
+@app.route("/admin/appointments/<int:appointment_id>/reassign", methods=["POST"])
+@role_required("admin")
+def admin_reassign_appointment(appointment_id):
+    old_appt = db.session.get(Appointment, appointment_id)
+    if not old_appt:
+        flash("Appointment not found.", "danger")
+        return redirect(url_for("admin_dashboard") + "#tab-patients")
+
+    if old_appt.status != "Waiting" or old_appt.date < date.today():
+        flash("Only Waiting appointments for today or later can be reassigned.", "danger")
+        return redirect(url_for("admin_dashboard") + "#tab-patients")
+
+    new_doctor_raw = request.form.get("doctor_id", "").strip()
+    try:
+        new_doctor = db.session.get(Doctor, int(new_doctor_raw))
+    except ValueError:
+        new_doctor = None
+
+    if not new_doctor or not new_doctor.is_active:
+        flash("Selected doctor is invalid or inactive.", "danger")
+        return redirect(url_for("admin_dashboard") + "#tab-patients")
+
+    if new_doctor.id == old_appt.doctor_id:
+        flash("Please choose a different doctor to reassign.", "danger")
+        return redirect(url_for("admin_dashboard") + "#tab-patients")
+
+    existing_booking = Appointment.query.filter(
+        Appointment.patient_id == old_appt.patient_id,
+        Appointment.doctor_id == new_doctor.id,
+        Appointment.date == old_appt.date,
+        Appointment.status != "Cancelled",
+    ).first()
+    if existing_booking:
+        flash("Patient already has an active booking with the selected doctor on that date.", "danger")
+        return redirect(url_for("admin_dashboard") + "#tab-patients")
+
+    old_token = old_appt.token_number
+    old_appt.status = "Cancelled"
+
+    new_token = generate_token(new_doctor, old_appt.date)
+    new_appt = Appointment(
+        patient_id=old_appt.patient_id,
+        doctor_id=new_doctor.id,
+        date=old_appt.date,
+        token_number=new_token,
+        status="Waiting",
+        department=old_appt.department or new_doctor.specialization,
+        symptoms=old_appt.symptoms,
+    )
+    db.session.add(new_appt)
+    db.session.commit()
+
+    flash(f"Moved {old_token} to {new_token}.", "success")
+    return redirect(url_for("admin_dashboard") + "#tab-patients")
 
 
 # Admin-only: Add a new doctor account and profile

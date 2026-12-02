@@ -147,6 +147,11 @@
                                 <p class="small text-muted mb-2">
                                     {{ req.symptoms[:80] }}{% if req.symptoms | length > 80 %}...{% endif %}
                                 </p>
+                                {% if req.status == 'Rejected' and req.admin_note %}
+                                    <p class="small text-danger mb-2">
+                                        <strong>Reason:</strong> {{ req.admin_note }}
+                                    </p>
+                                {% endif %}
                                 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 small text-muted">
                                     <span>{{ req.created_at.strftime('%Y-%m-%d %H:%M') }}</span>
                                     {% if req.status == 'Assigned' and req.appointment %}

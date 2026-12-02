@@ -730,4 +730,22 @@ a:hover {
     color: #FFFFFF;
 }
 
+/* Admin Live Doctors Load Borders & Patients Row Expand */
+.load-card-low {
+    border-left: 4px solid #16A34A;
+}
+
+.load-card-medium {
+    border-left: 4px solid #D97706;
+}
+
+.load-card-high {
+    border-left: 4px solid #DC2626;
+}
+
+.patient-row-toggle {
+    cursor: pointer;
+}
+
+
 

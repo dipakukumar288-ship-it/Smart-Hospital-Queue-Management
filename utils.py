@@ -1,7 +1,9 @@
 """
 Helper functions for Smart Hospital Queue Management System (HS07).
-Phase 5: Token generation, wait estimate, status transitions, and admin stats.
+Phase 5+: Token generation, wait estimate, status transitions, and admin stats.
 """
+
+from datetime import datetime
 
 from models.database import Appointment, Doctor
 
@@ -117,4 +119,91 @@ def get_admin_stats(target_date):
         "per_doctor": per_doctor,
         "hourly": hourly,
         "status_breakdown": status_breakdown,
+    }
+
+
+def get_live_doctors_stats(target_date):
+    """
+    Compute live queue counts and load levels for every active doctor on target_date.
+
+    Returns a dictionary with 'summary' and 'doctors' (counts only, no patient names).
+    """
+    active_doctors = Doctor.query.filter(Doctor.is_active.is_(True)).order_by(Doctor.prefix.asc()).all()
+    appts = (
+        Appointment.query.filter_by(date=target_date)
+        .order_by(Appointment.token_number.asc())
+        .all()
+    )
+
+    appts_by_doc = {}
+    for appt in appts:
+        appts_by_doc.setdefault(appt.doctor_id, []).append(appt)
+
+    now = datetime.now()
+    doctor_cards = []
+    total_waiting = 0
+    doctors_on_break = 0
+    busiest_name = "None"
+    busiest_count = 0
+
+    for doc in active_doctors:
+        doc_appts = appts_by_doc.get(doc.id, [])
+        waiting_list = [a for a in doc_appts if a.status == "Waiting"]
+        waiting_count = len(waiting_list)
+        seen_count = sum(1 for a in doc_appts if a.status == "Completed")
+        skipped_count = sum(1 for a in doc_appts if a.status == "Skipped")
+        cancelled_count = sum(1 for a in doc_appts if a.status == "Cancelled")
+        total_doc = len(doc_appts)
+        percent_done = round((seen_count / total_doc) * 100) if total_doc > 0 else 0
+
+        serving_appt = next(
+            (a for a in doc_appts if a.status in ("In Consultation", "Called")),
+            None,
+        )
+        now_serving = serving_appt.token_number if serving_appt else None
+
+        longest_wait_minutes = 0
+        if waiting_list:
+            oldest_created = min(a.created_at for a in waiting_list if a.created_at is not None)
+            longest_wait_minutes = max(0, round((now - oldest_created).total_seconds() / 60))
+
+        if waiting_count <= 3:
+            load_level = "Low"
+        elif waiting_count <= 8:
+            load_level = "Medium"
+        else:
+            load_level = "High"
+
+        total_waiting += waiting_count
+        if doc.is_paused:
+            doctors_on_break += 1
+        if waiting_count > busiest_count:
+            busiest_count = waiting_count
+            busiest_name = doc.user.name
+
+        doctor_cards.append(
+            {
+                "doctor_id": doc.id,
+                "doctor_name": doc.user.name,
+                "department": doc.specialization,
+                "room_no": doc.room_no,
+                "is_paused": doc.is_paused,
+                "now_serving": now_serving,
+                "waiting_count": waiting_count,
+                "seen_count": seen_count,
+                "skipped_count": skipped_count,
+                "cancelled_count": cancelled_count,
+                "percent_done": percent_done,
+                "longest_wait_minutes": longest_wait_minutes,
+                "load_level": load_level,
+            }
+        )
+
+    return {
+        "summary": {
+            "total_waiting": total_waiting,
+            "busiest_doctor": busiest_name,
+            "doctors_on_break": doctors_on_break,
+        },
+        "doctors": doctor_cards,
     }
