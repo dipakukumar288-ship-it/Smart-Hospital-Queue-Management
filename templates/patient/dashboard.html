@@ -3,5 +3,12 @@
 {% block title %}Patient Dashboard - Smart Hospital{% endblock %}
 
 {% block content %}
-<h1>Patient Dashboard - coming soon</h1>
+<div class="card shadow-sm">
+    <div class="card-body">
+        <h1 class="h3 mb-2">Welcome, {{ current_user.name }}</h1>
+        <p class="text-muted mb-0">
+            Role: <span class="badge bg-primary text-capitalize">{{ current_user.role }}</span>
+        </p>
+    </div>
+</div>
 {% endblock %}

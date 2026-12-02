@@ -5,8 +5,9 @@ venv/
 __pycache__/
 *.pyc
 
-# SQLite database files
+# SQLite database files and Flask instance folder
 *.db
+instance/
 
 # Environment variables
 .env
