@@ -1,8 +1,9 @@
 """
 Smart Hospital Queue Management System (HS07)
-Phase 1: Database setup, authentication, and role-based dashboards.
+Phase 2: Patient booking flow with automatic token generation.
 """
 
+from datetime import date
 from functools import wraps
 import os
 
@@ -15,7 +16,8 @@ from flask_login import (
     logout_user,
 )
 
-from models.database import User, db
+from models.database import Appointment, Doctor, User, db
+from utils import STATUS_BADGES, estimate_wait, generate_token
 
 # Create the Flask application instance
 app = Flask(__name__)
@@ -163,10 +165,121 @@ def logout():
 
 
 # Role-protected dashboard routes
+@app.context_processor
+def inject_status_badges():
+    """Make status badge color mappings available in all templates."""
+    return {"status_badges": STATUS_BADGES}
+
+
 @app.route("/patient")
 @role_required("patient")
 def patient_dashboard():
-    return render_template("patient/dashboard.html")
+    appointments = (
+        Appointment.query.filter_by(patient_id=current_user.id)
+        .order_by(Appointment.date.desc(), Appointment.id.desc())
+        .all()
+    )
+    return render_template("patient/dashboard.html", appointments=appointments)
+
+
+# Patient-only: Browse doctors with optional specialization filter
+@app.route("/doctors")
+@role_required("patient")
+def doctors():
+    selected_spec = request.args.get("specialization", "").strip()
+
+    # Get sorted list of unique specializations for the dropdown
+    specializations = [
+        row[0]
+        for row in db.session.query(Doctor.specialization)
+        .distinct()
+        .order_by(Doctor.specialization)
+        .all()
+    ]
+
+    query = Doctor.query.join(User)
+    if selected_spec and selected_spec != "All":
+        query = query.filter(Doctor.specialization == selected_spec)
+
+    doctors_list = query.order_by(Doctor.prefix.asc()).all()
+    return render_template(
+        "doctors.html",
+        doctors=doctors_list,
+        specializations=specializations,
+        selected_spec=selected_spec,
+    )
+
+
+# Patient-only: Book an appointment with a specific doctor
+@app.route("/book/<int:doctor_id>", methods=["GET", "POST"])
+@role_required("patient")
+def book_appointment(doctor_id):
+    doctor = db.session.get(Doctor, doctor_id)
+    if not doctor:
+        flash("Doctor not found.", "danger")
+        return redirect(url_for("doctors"))
+
+    today = date.today()
+    today_str = today.isoformat()
+
+    if request.method == "POST":
+        date_str = request.form.get("date", "").strip()
+        try:
+            appt_date = date.fromisoformat(date_str)
+        except ValueError:
+            flash("Please choose a valid appointment date.", "danger")
+            return render_template("book.html", doctor=doctor, today_str=today_str)
+
+        # (a) Date cannot be in the past
+        if appt_date < today:
+            flash("Appointment date cannot be in the past.", "danger")
+            return render_template("book.html", doctor=doctor, today_str=today_str)
+
+        # (b) Prevent duplicate active booking for the same patient, doctor, and date
+        existing_booking = Appointment.query.filter(
+            Appointment.patient_id == current_user.id,
+            Appointment.doctor_id == doctor.id,
+            Appointment.date == appt_date,
+            Appointment.status != "Cancelled",
+        ).first()
+        if existing_booking:
+            flash("You already have an appointment with this doctor on that date.", "danger")
+            return render_template("book.html", doctor=doctor, today_str=today_str)
+
+        # Generate the next token and save the appointment
+        token = generate_token(doctor, appt_date)
+        appointment = Appointment(
+            patient_id=current_user.id,
+            doctor_id=doctor.id,
+            date=appt_date,
+            token_number=token,
+            status="Waiting",
+        )
+        db.session.add(appointment)
+        db.session.commit()
+
+        flash(f"Appointment booked! Your token is {token}.", "success")
+        return redirect(url_for("appointment_detail", appointment_id=appointment.id))
+
+    return render_template("book.html", doctor=doctor, today_str=today_str)
+
+
+# Patient-only: Appointment confirmation and wait estimate page
+@app.route("/appointment/<int:appointment_id>")
+@role_required("patient")
+def appointment_detail(appointment_id):
+    appointment = db.session.get(Appointment, appointment_id)
+    if not appointment or appointment.patient_id != current_user.id:
+        flash("Appointment not found or you do not have access to it.", "danger")
+        return redirect(url_for("patient_dashboard"))
+
+    patients_ahead, estimated_wait = estimate_wait(appointment)
+    return render_template(
+        "appointment_detail.html",
+        appointment=appointment,
+        patients_ahead=patients_ahead,
+        estimated_wait=estimated_wait,
+    )
 
 
 @app.route("/doctor")

@@ -50,8 +50,18 @@
             <div class="collapse navbar-collapse" id="mainNavbar">
                 <ul class="navbar-nav ms-auto align-items-lg-center">
                     {% if current_user.is_authenticated %}
+                        <!-- Patient-specific Navigation Links -->
+                        {% if current_user.role == 'patient' %}
+                            <li class="nav-item">
+                                <a class="nav-link" href="{{ url_for('patient_dashboard') }}">Dashboard</a>
+                            </li>
+                            <li class="nav-item">
+                                <a class="nav-link" href="{{ url_for('doctors') }}">Find Doctors</a>
+                            </li>
+                        {% endif %}
+
                         <!-- Logged-in Navbar: User Name, Role Badge, Logout -->
-                        <li class="nav-item me-lg-3">
+                        <li class="nav-item ms-lg-3 me-lg-3">
                             <span class="navbar-text text-white">
                                 <i class="fa-solid fa-user me-1"></i>{{ current_user.name }}
                                 <span class="badge bg-light text-primary ms-1 text-capitalize">

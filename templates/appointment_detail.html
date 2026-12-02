@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+
+{% block title %}Appointment {{ appointment.token_number }} - Smart Hospital{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-8 col-lg-6">
+        <div class="card shadow-sm text-center">
+            <div class="card-body p-4">
+                <p class="text-muted text-uppercase small mb-1">Your Queue Token</p>
+                <div class="display-3 fw-bold text-primary mb-2">{{ appointment.token_number }}</div>
+
+                <div class="mb-4">
+                    <span class="badge fs-6 bg-{{ status_badges.get(appointment.status, 'secondary') }}{% if appointment.status in ['Waiting', 'In Consultation'] %} text-dark{% endif %}">
+                        {{ appointment.status }}
+                    </span>
+                </div>
+
+                <!-- Appointment & Wait Details -->
+                <ul class="list-group list-group-flush text-start mb-4">
+                    <li class="list-group-item d-flex justify-content-between">
+                        <span class="text-muted">Doctor</span>
+                        <strong>{{ appointment.doctor.user.name }}</strong>
+                    </li>
+                    <li class="list-group-item d-flex justify-content-between">
+                        <span class="text-muted">Specialization</span>
+                        <strong>{{ appointment.doctor.specialization }}</strong>
+                    </li>
+                    <li class="list-group-item d-flex justify-content-between">
+                        <span class="text-muted">Room Number</span>
+                        <strong>{{ appointment.doctor.room_no }}</strong>
+                    </li>
+                    <li class="list-group-item d-flex justify-content-between">
+                        <span class="text-muted">Appointment Date</span>
+                        <strong>{{ appointment.date.strftime('%Y-%m-%d') }}</strong>
+                    </li>
+                    <li class="list-group-item d-flex justify-content-between">
+                        <span class="text-muted">Patients Ahead</span>
+                        <strong>{{ patients_ahead }}</strong>
+                    </li>
+                    <li class="list-group-item d-flex justify-content-between">
+                        <span class="text-muted">Estimated Wait</span>
+                        <strong>{{ estimated_wait }} minutes</strong>
+                    </li>
+                </ul>
+
+                <div class="d-flex justify-content-center gap-2">
+                    <a href="{{ url_for('patient_dashboard') }}" class="btn btn-primary">
+                        Back to Dashboard
+                    </a>
+                    <a href="{{ url_for('doctors') }}" class="btn btn-outline-primary">
+                        Book Another
+                    </a>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
