@@ -294,6 +294,11 @@ function initAppointmentTracker() {
             renderPositionDots(data.patients_ahead);
             applyTicketState(data.status);
 
+            const cancelFormEl = document.getElementById("appt-cancel-form");
+            if (cancelFormEl && data.status !== "Waiting") {
+                cancelFormEl.classList.add("d-none");
+            }
+
             // Stop polling once the appointment reaches a terminal status
             if (TERMINAL_STATUSES.includes(data.status) && timerId !== null) {
                 clearInterval(timerId);
@@ -848,6 +853,193 @@ function initAddDoctorDepartmentToggle() {
     syncOtherVisibility();
 }
 
+// Programmatically show a Bootstrap toast inside the existing toast container
+function showClientToast(message, category = "info") {
+    const container = document.querySelector(".toast-container-custom");
+    if (!container) return;
+
+    const iconMap = {
+        success: "fa-circle-check",
+        danger: "fa-circle-exclamation",
+        warning: "fa-triangle-exclamation",
+        info: "fa-circle-info",
+    };
+    const toastEl = document.createElement("div");
+    toastEl.className = `toast fade app-toast toast-${category}`;
+    toastEl.setAttribute("role", "alert");
+    toastEl.setAttribute("aria-live", "assertive");
+    toastEl.setAttribute("aria-atomic", "true");
+    toastEl.innerHTML = `
+        <div class="d-flex align-items-center justify-content-between gap-2">
+            <div class="d-flex align-items-center gap-2">
+                <i class="fa-solid ${iconMap[category] || "fa-circle-info"} toast-icon"></i>
+                <span>${escapeHTML(message)}</span>
+            </div>
+            <button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="Close"></button>
+        </div>
+    `;
+    container.appendChild(toastEl);
+
+    if (typeof bootstrap !== "undefined" && bootstrap.Toast) {
+        const instance = bootstrap.Toast.getOrCreateInstance(toastEl, {
+            delay: 5000,
+            autohide: true,
+        });
+        toastEl.addEventListener("hidden.bs.toast", () => toastEl.remove());
+        instance.show();
+    }
+}
+
+// Patient Dashboard: poll active Today's Token Hub cards every 5 seconds
+function initPatientTokenHub() {
+    const cards = document.querySelectorAll("[data-hub-ticket]");
+    if (cards.length === 0) return;
+
+    cards.forEach((card) => {
+        const apiUrl = card.dataset.apiUrl;
+        const roomNo = card.dataset.roomNo || "";
+        const initialStatus = card.dataset.status || "";
+        if (!apiUrl || TERMINAL_STATUSES.includes(initialStatus)) return;
+
+        let prevAhead = Number(card.dataset.patientsAhead || 0);
+        let hubTimerId = null;
+
+        const badgeEl = card.querySelector(".hub-status-badge");
+        const aheadEl = card.querySelector(".hub-ahead-num");
+        const waitEl = card.querySelector(".hub-wait-text");
+        const calledBannerEl = card.querySelector(".hub-called-banner");
+        const cancelFormEl = card.querySelector(".hub-cancel-form");
+
+        async function pollHubCard() {
+            try {
+                const resp = await fetch(apiUrl, { headers: { Accept: "application/json" } });
+                if (!resp.ok) return;
+                const data = await resp.json();
+
+                if (badgeEl) {
+                    const meta = STATUS_BADGE_META[data.status] || { cls: "status-cancelled", icon: "fa-circle-info" };
+                    badgeEl.className = `status-badge hub-status-badge ${meta.cls}`;
+                    badgeEl.innerHTML = `<i class="fa-solid ${meta.icon}" aria-hidden="true"></i><span>${escapeHTML(data.status)}</span>`;
+                }
+
+                if (aheadEl) {
+                    const newAhead = Number(data.patients_ahead || 0);
+                    aheadEl.textContent = newAhead;
+                    if (newAhead < prevAhead) {
+                        aheadEl.classList.add("ahead-highlight");
+                        setTimeout(() => aheadEl.classList.remove("ahead-highlight"), 300);
+                    }
+                    prevAhead = newAhead;
+                }
+
+                if (waitEl) {
+                    waitEl.textContent = `about ${data.estimated_minutes} min wait`;
+                }
+
+                const isCalled = data.status === "Called";
+                card.classList.toggle("ticket-called", isCalled);
+                if (calledBannerEl) {
+                    calledBannerEl.classList.toggle("d-none", !isCalled);
+                    if (isCalled) {
+                        calledBannerEl.innerHTML = `<strong><i class="fa-solid fa-bell me-1" aria-hidden="true"></i>It's your turn, go to Room ${escapeHTML(roomNo)}</strong>`;
+                    }
+                }
+
+                if (cancelFormEl && data.status !== "Waiting") {
+                    cancelFormEl.classList.add("d-none");
+                }
+
+                card.dataset.status = data.status;
+                if (TERMINAL_STATUSES.includes(data.status) && hubTimerId !== null) {
+                    clearInterval(hubTimerId);
+                }
+            } catch (err) {
+                // Ignore transient errors and retry cleanly on the next cycle
+            }
+        }
+
+        hubTimerId = setInterval(pollHubCard, 5000);
+    });
+}
+
+// Patient Dashboard: Today / Past / All filter chips for My Appointments
+function initPatientHistoryFilters() {
+    const chipWrap = document.getElementById("patient-history-chips");
+    const items = document.querySelectorAll("[data-history-item]");
+    if (!chipWrap || items.length === 0) return;
+
+    const todayStr = chipWrap.dataset.today || "";
+    const emptyNote = document.getElementById("history-empty-filter");
+
+    function applyFilter(mode) {
+        let visibleCount = 0;
+        items.forEach((item) => {
+            const itemDate = item.dataset.date || "";
+            let show = true;
+            if (mode === "today") {
+                show = itemDate === todayStr;
+            } else if (mode === "past") {
+                show = itemDate < todayStr;
+            }
+            item.classList.toggle("d-none", !show);
+            if (show) visibleCount += 1;
+        });
+        if (emptyNote) {
+            emptyNote.classList.toggle("d-none", visibleCount > 0);
+        }
+    }
+
+    chipWrap.querySelectorAll("[data-history-filter]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            chipWrap.querySelectorAll("[data-history-filter]").forEach((b) => b.classList.remove("active"));
+            btn.classList.add("active");
+            applyFilter(btn.dataset.historyFilter || "all");
+        });
+    });
+}
+
+// Patient Dashboard: poll /api/my/requests every 10s for Assigned / Rejected notifications
+function initPatientRequestNotifications() {
+    const panel = document.getElementById("my-requests-panel");
+    if (!panel) return;
+
+    const apiUrl = panel.dataset.apiUrl;
+    if (!apiUrl) return;
+
+    const knownStatuses = {};
+    panel.querySelectorAll("[data-request-id]").forEach((el) => {
+        knownStatuses[el.dataset.requestId] = el.dataset.requestStatus || "";
+    });
+
+    async function pollMyRequests() {
+        try {
+            const resp = await fetch(apiUrl, { headers: { Accept: "application/json" } });
+            if (!resp.ok) return;
+            const data = await resp.json();
+            const requests = Array.isArray(data.requests) ? data.requests : [];
+
+            requests.forEach((req) => {
+                const key = String(req.id);
+                const prevStatus = knownStatuses[key];
+                if (prevStatus === "Pending" && req.status === "Assigned") {
+                    const msg = req.token
+                        ? `A doctor has been assigned: token ${req.token}`
+                        : "A doctor has been assigned";
+                    showClientToast(msg, "success");
+                } else if (prevStatus === "Pending" && req.status === "Rejected") {
+                    const note = req.admin_note ? `: ${req.admin_note}` : "";
+                    showClientToast(`Your request was not approved${note}`, "danger");
+                }
+                knownStatuses[key] = req.status;
+            });
+        } catch (err) {
+            // Silently retry on next 10s interval
+        }
+    }
+
+    setInterval(pollMyRequests, 10000);
+}
+
 document.addEventListener("DOMContentLoaded", () => {
     initFlashToasts();
     initConfirmDialogs();
@@ -857,6 +1049,9 @@ document.addEventListener("DOMContentLoaded", () => {
     initBookingQuickDates();
     initLiveQueuePage();
     initAppointmentTracker();
+    initPatientTokenHub();
+    initPatientHistoryFilters();
+    initPatientRequestNotifications();
     initDoctorConsole();
     initAdminDashboard();
     initAdminTabsAndPatients();

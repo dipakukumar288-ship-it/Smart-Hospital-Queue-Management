@@ -40,51 +40,101 @@
     </div>
 </div>
 
-<!-- Active Appointment Highlight (Compact Ticket-Style Card) -->
-{% set active_ns = namespace(appt=None) %}
-{% for appt in appointments %}
-    {% if active_ns.appt is none and appt.status in ['Waiting', 'Called', 'In Consultation'] %}
-        {% set active_ns.appt = appt %}
-    {% endif %}
-{% endfor %}
+<!-- Today's Token Hub -->
+<section id="active-today-ticket" class="mb-4" aria-label="Today's Token Hub">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h2 class="h5 fw-bold mb-0">Today's Token Hub</h2>
+        {% if active_today_cards %}
+            <span class="role-pill">{{ active_today_cards | length }} active today</span>
+        {% endif %}
+    </div>
 
-{% if active_ns.appt %}
-    {% set active = active_ns.appt %}
-    {% set a_cls, a_icon = badge_meta.get(active.status, ('status-cancelled', 'fa-circle-info')) %}
-    <div
-        id="active-today-ticket"
-        class="card mb-4"
-        style="border-left: 4px solid var(--brand);"
-        data-appt-date="{{ active.date.strftime('%Y-%m-%d') }}"
-    >
-        <div class="card-body d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
-            <div>
-                <p class="text-muted text-uppercase small fw-semibold mb-1">Active Token</p>
-                <div class="d-flex align-items-center gap-3 mb-2">
-                    <span class="token-text h2 fw-bold text-primary mb-0">{{ active.token_number }}</span>
-                    <span class="status-badge {{ a_cls }}">
-                        <i class="fa-solid {{ a_icon }}" aria-hidden="true"></i>
-                        <span>{{ active.status }}</span>
-                    </span>
+    {% if active_today_cards %}
+        <div class="row g-3">
+            {% for item in active_today_cards %}
+                {% set active = item.appt %}
+                {% set a_cls, a_icon = badge_meta.get(active.status, ('status-cancelled', 'fa-circle-info')) %}
+                <div class="col-12 {% if active_today_cards | length > 1 %}col-lg-6{% endif %}">
+                    <div
+                        class="boarding-pass p-3 p-md-4 h-100 {% if active.status == 'Called' %}ticket-called{% endif %}"
+                        style="border-left: 4px solid var(--brand);"
+                        data-hub-ticket
+                        data-api-url="{{ url_for('api_appointment_status', appointment_id=active.id) }}"
+                        data-status="{{ active.status }}"
+                        data-room-no="{{ active.doctor.room_no }}"
+                        data-patients-ahead="{{ item.patients_ahead }}"
+                    >
+                        <div
+                            class="takeover-banner hub-called-banner mb-3 {% if active.status != 'Called' %}d-none{% endif %}"
+                            role="alert"
+                        >
+                            <strong><i class="fa-solid fa-bell me-1" aria-hidden="true"></i>It's your turn, go to Room {{ active.doctor.room_no }}</strong>
+                        </div>
+
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                            <span class="token-text ticket-token-hero h2 fw-bold text-primary mb-0">{{ active.token_number }}</span>
+                            <span class="status-badge hub-status-badge {{ a_cls }}">
+                                <i class="fa-solid {{ a_icon }}" aria-hidden="true"></i>
+                                <span>{{ active.status }}</span>
+                            </span>
+                        </div>
+
+                        <div class="fw-bold mb-1">{{ active.doctor.user.name }}</div>
+                        <p class="text-muted small mb-2">
+                            {{ active.department or active.doctor.specialization }} &bull;
+                            Room {{ active.doctor.room_no }}
+                        </p>
+
+                        <div class="ticket-stat-box text-start mb-3 p-2 px-3">
+                            <div class="small fw-semibold">
+                                <span class="hub-ahead-num token-text">{{ item.patients_ahead }}</span> patients ahead of you
+                            </div>
+                            <div class="small text-muted hub-wait-text">
+                                about {{ item.estimated_minutes }} min wait
+                            </div>
+                        </div>
+
+                        <div class="d-flex flex-wrap gap-2">
+                            <a href="{{ url_for('appointment_detail', appointment_id=active.id) }}" class="btn btn-outline-primary flex-grow-1">
+                                View ticket
+                            </a>
+                            <a href="{{ url_for('live_queue', doctor_id=active.doctor_id, date=active.date.strftime('%Y-%m-%d')) }}" class="btn btn-primary flex-grow-1">
+                                Live queue
+                            </a>
+                            {% if active.status == 'Waiting' %}
+                                <form
+                                    method="POST"
+                                    action="{{ url_for('cancel_appointment', appointment_id=active.id) }}"
+                                    data-confirm="Cancel this booking?"
+                                    class="hub-cancel-form"
+                                >
+                                    <button type="submit" class="btn btn-outline-danger">Cancel booking</button>
+                                </form>
+                            {% endif %}
+                        </div>
+                    </div>
                 </div>
-                <p class="mb-0 text-muted small">
-                    <strong>{{ active.doctor.user.name }}</strong> &bull;
-                    {{ active.doctor.specialization }} &bull;
-                    Room {{ active.doctor.room_no }} &bull;
-                    {{ active.date.strftime('%Y-%m-%d') }}
-                </p>
-            </div>
-            <div class="d-flex flex-wrap gap-2">
-                <a href="{{ url_for('appointment_detail', appointment_id=active.id) }}" class="btn btn-outline-primary">
-                    View
-                </a>
-                <a href="{{ url_for('live_queue', doctor_id=active.doctor_id, date=active.date.strftime('%Y-%m-%d')) }}" class="btn btn-primary">
-                    Live Queue
-                </a>
+            {% endfor %}
+        </div>
+    {% else %}
+        <div class="card">
+            <div class="card-body text-center py-4">
+                <p class="fw-semibold mb-1">No active appointments today</p>
+                <p class="small text-muted mb-3">Browse open OPD doctors or ask our staff to assign one for you.</p>
+                <div class="d-flex flex-wrap justify-content-center gap-2">
+                    <a href="{{ url_for('opd') }}" class="btn btn-outline-primary">
+                        <i class="fa-solid fa-stethoscope" aria-hidden="true"></i>
+                        <span>Browse OPD</span>
+                    </a>
+                    <a href="#request-doctor-card" class="btn btn-primary">
+                        <i class="fa-solid fa-paper-plane" aria-hidden="true"></i>
+                        <span>Request a doctor</span>
+                    </a>
+                </div>
             </div>
         </div>
-    </div>
-{% endif %}
+    {% endif %}
+</section>
 
 <!-- Request a Doctor & My Requests -->
 <div class="row g-4 mb-4">
@@ -132,7 +182,11 @@
     </div>
 
     <div class="col-12 col-lg-7">
-        <div class="card h-100">
+        <div
+            id="my-requests-panel"
+            class="card h-100"
+            data-api-url="{{ url_for('api_my_requests') }}"
+        >
             <div class="card-header">
                 <h2 class="h5 fw-bold mb-0">My Requests</h2>
             </div>
@@ -141,7 +195,11 @@
                     <div class="d-flex flex-column gap-3">
                         {% for req in consult_requests %}
                             {% set r_cls, r_icon = req_badge_meta.get(req.status, ('status-cancelled', 'fa-circle-info')) %}
-                            <div class="p-3 rounded-3 border bg-white">
+                            <div
+                                class="p-3 rounded-3 border bg-white"
+                                data-request-id="{{ req.id }}"
+                                data-request-status="{{ req.status }}"
+                            >
                                 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
                                     <span class="fw-bold">{{ req.department }}</span>
                                     <span class="status-badge {{ r_cls }}">
@@ -188,8 +246,15 @@
 
 <!-- My Appointments -->
 <div class="card">
-    <div class="card-header">
+    <div class="card-header d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-2">
         <h2 class="h5 fw-bold mb-0">My Appointments</h2>
+        {% if appointments %}
+            <div class="filter-chips" id="patient-history-chips" data-today="{{ today_str }}" role="group" aria-label="Filter appointment history">
+                <button type="button" class="filter-chip" data-history-filter="today">Today</button>
+                <button type="button" class="filter-chip" data-history-filter="past">Past</button>
+                <button type="button" class="filter-chip active" data-history-filter="all">All</button>
+            </div>
+        {% endif %}
     </div>
     <div class="card-body">
         {% if appointments %}
@@ -197,7 +262,7 @@
             <div class="d-md-none d-flex flex-column gap-3">
                 {% for appt in appointments %}
                     {% set b_cls, b_icon = badge_meta.get(appt.status, ('status-cancelled', 'fa-circle-info')) %}
-                    <div class="p-3 rounded-3 border bg-white">
+                    <div class="p-3 rounded-3 border bg-white" data-history-item data-date="{{ appt.date.strftime('%Y-%m-%d') }}">
                         <div class="d-flex justify-content-between align-items-center mb-2">
                             <span class="token-text fs-4 fw-bold text-primary">{{ appt.token_number }}</span>
                             <span class="status-badge {{ b_cls }}">
@@ -207,14 +272,14 @@
                         </div>
                         <div class="fw-semibold">{{ appt.doctor.user.name }}</div>
                         <div class="small text-muted mb-3">
-                            {{ appt.doctor.specialization }} &bull; {{ appt.date.strftime('%Y-%m-%d') }}
+                            {{ appt.department or appt.doctor.specialization }} &bull; {{ appt.date.strftime('%Y-%m-%d') }}
                         </div>
-                        <div class="d-flex gap-2">
+                        <div class="d-flex flex-wrap gap-2">
                             <a href="{{ url_for('appointment_detail', appointment_id=appt.id) }}" class="btn btn-outline-primary flex-grow-1">
-                                View
+                                View ticket
                             </a>
                             <a href="{{ url_for('live_queue', doctor_id=appt.doctor_id, date=appt.date.strftime('%Y-%m-%d')) }}" class="btn btn-primary flex-grow-1">
-                                Live Queue
+                                Live queue
                             </a>
                         </div>
                     </div>
@@ -228,6 +293,7 @@
                         <tr>
                             <th>Token</th>
                             <th>Doctor</th>
+                            <th>Department</th>
                             <th>Date</th>
                             <th>Status</th>
                             <th>Action</th>
@@ -236,12 +302,10 @@
                     <tbody>
                         {% for appt in appointments %}
                             {% set b_cls, b_icon = badge_meta.get(appt.status, ('status-cancelled', 'fa-circle-info')) %}
-                            <tr>
+                            <tr data-history-item data-date="{{ appt.date.strftime('%Y-%m-%d') }}">
                                 <td class="token-text fw-bold text-primary">{{ appt.token_number }}</td>
-                                <td>
-                                    <div class="fw-semibold">{{ appt.doctor.user.name }}</div>
-                                    <div class="small text-muted">{{ appt.doctor.specialization }}</div>
-                                </td>
+                                <td class="fw-semibold">{{ appt.doctor.user.name }}</td>
+                                <td>{{ appt.department or appt.doctor.specialization }}</td>
                                 <td>{{ appt.date.strftime('%Y-%m-%d') }}</td>
                                 <td>
                                     <span class="status-badge {{ b_cls }}">
@@ -264,6 +328,9 @@
                     </tbody>
                 </table>
             </div>
+            <p id="history-empty-filter" class="text-muted text-center py-3 mb-0 d-none">
+                No appointments match this filter.
+            </p>
         {% else %}
             <!-- Friendly Empty State -->
             <div class="text-center py-4">

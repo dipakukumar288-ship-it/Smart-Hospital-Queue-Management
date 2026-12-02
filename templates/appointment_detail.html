@@ -83,15 +83,27 @@
 
             <!-- Bottom Ticket Section -->
             <div class="boarding-pass-bottom">
-                <div class="d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-2 mb-4">
+                <div class="d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-2 mb-3">
                     <div>
                         <h1 class="h5 fw-bold mb-1">{{ appointment.doctor.user.name }}</h1>
-                        <p class="text-muted mb-0">{{ appointment.doctor.specialization }}</p>
+                        <p class="text-muted mb-0">
+                            {{ appointment.department or appointment.doctor.specialization }}
+                            {% if assigned_from_request %}
+                                <span class="role-pill ms-1">Assigned by the hospital</span>
+                            {% endif %}
+                        </p>
                     </div>
                     <div class="text-sm-end">
                         <span class="role-pill">Room {{ appointment.doctor.room_no }}</span>
                     </div>
                 </div>
+
+                {% if appointment.symptoms %}
+                    <div class="p-2 px-3 rounded-3 border bg-light small mb-4">
+                        <span class="text-muted fw-semibold">Symptoms / Reason for Visit:</span>
+                        <span>{{ appointment.symptoms }}</span>
+                    </div>
+                {% endif %}
 
                 <!-- Two Big Stat Boxes -->
                 <div class="row g-3 mb-4">
@@ -136,6 +148,19 @@
                         <i class="fa-solid fa-tv"></i>
                         <span>Open Live Queue</span>
                     </a>
+                    {% if appointment.status == 'Waiting' %}
+                        <form
+                            id="appt-cancel-form"
+                            method="POST"
+                            action="{{ url_for('cancel_appointment', appointment_id=appointment.id) }}"
+                            data-confirm="Cancel this booking?"
+                        >
+                            <button type="submit" class="btn btn-outline-danger w-100">
+                                <i class="fa-solid fa-xmark"></i>
+                                <span>Cancel booking</span>
+                            </button>
+                        </form>
+                    {% endif %}
                     <a href="{{ url_for('patient_dashboard') }}" class="btn btn-outline-primary">
                         Dashboard
                     </a>

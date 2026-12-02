@@ -747,5 +747,14 @@ a:hover {
     cursor: pointer;
 }
 
+.ahead-highlight {
+    display: inline-block;
+    padding: 0 6px;
+    border-radius: 6px;
+    background-color: #FEF3C7;
+    color: #92400E;
+    transition: background-color 300ms ease;
+}
+
 
 

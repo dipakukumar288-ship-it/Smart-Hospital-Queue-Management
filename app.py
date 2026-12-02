@@ -303,9 +303,30 @@ def patient_dashboard():
         if requested_dept in (set(all_departments) | {"Any Department"})
         else ""
     )
+    today = date.today()
+    active_today_appts = [
+        appt
+        for appt in appointments
+        if appt.date == today and appt.status in ACTIVE_QUEUE_STATUSES
+    ]
+    active_today_appts.sort(key=lambda a: (a.token_number, a.id))
+
+    active_today_cards = []
+    for appt in active_today_appts:
+        patients_ahead, estimated_minutes = estimate_wait(appt)
+        active_today_cards.append(
+            {
+                "appt": appt,
+                "patients_ahead": patients_ahead,
+                "estimated_minutes": estimated_minutes,
+            }
+        )
+
     return render_template(
         "patient/dashboard.html",
         appointments=appointments,
+        active_today_cards=active_today_cards,
+        today_str=today.isoformat(),
         departments=all_departments,
         selected_request_dept=selected_request_dept,
         consult_requests=consult_requests,
@@ -490,13 +511,39 @@ def appointment_detail(appointment_id):
 
     patients_ahead, estimated_wait = estimate_wait(appointment)
     now_serving = get_now_serving_token(appointment.doctor_id, appointment.date)
+    assigned_from_request = (
+        ConsultRequest.query.filter_by(appointment_id=appointment.id).first() is not None
+    )
     return render_template(
         "appointment_detail.html",
         appointment=appointment,
         patients_ahead=patients_ahead,
         estimated_wait=estimated_wait,
         now_serving=now_serving,
+        assigned_from_request=assigned_from_request,
     )
+
+
+# Patient-only: Cancel own Waiting appointment (never reuses token number)
+@app.route("/appointment/<int:appointment_id>/cancel", methods=["POST"])
+@role_required("patient")
+def cancel_appointment(appointment_id):
+    appointment = db.session.get(Appointment, appointment_id)
+    if not appointment or appointment.patient_id != current_user.id:
+        flash("Appointment not found or you do not have access to it.", "danger")
+        return redirect(url_for("patient_dashboard"))
+
+    if appointment.status != "Waiting" or not can_change(appointment.status, "Cancelled"):
+        flash(
+            f"Only Waiting bookings can be cancelled (current status: {appointment.status}).",
+            "danger",
+        )
+        return redirect(url_for("appointment_detail", appointment_id=appointment.id))
+
+    appointment.status = "Cancelled"
+    db.session.commit()
+    flash("Booking cancelled", "info")
+    return redirect(url_for("patient_dashboard"))
 
 
 # Patient-only: Live queue tracking page for a doctor
@@ -609,6 +656,34 @@ def api_appointment_status(appointment_id):
             "estimated_minutes": estimated_minutes,
             "now_serving": now_serving,
             "time_limit_minutes": appointment.time_limit_minutes,
+        }
+    )
+
+
+# API: Logged-in patient's own consultation requests (patient only)
+@app.route("/api/my/requests")
+@login_required
+def api_my_requests():
+    if current_user.role != "patient":
+        return jsonify({"error": "Access denied."}), 403
+
+    reqs = (
+        ConsultRequest.query.filter_by(patient_id=current_user.id)
+        .order_by(ConsultRequest.created_at.desc(), ConsultRequest.id.desc())
+        .all()
+    )
+    return jsonify(
+        {
+            "requests": [
+                {
+                    "id": req.id,
+                    "department": req.department,
+                    "status": req.status,
+                    "admin_note": req.admin_note,
+                    "token": req.appointment.token_number if req.appointment else None,
+                }
+                for req in reqs
+            ]
         }
     )
 
