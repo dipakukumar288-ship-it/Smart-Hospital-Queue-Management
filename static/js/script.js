@@ -491,6 +491,21 @@ function initAdminDashboard() {
             );
             statusBreakdownChart.update();
 
+            // Refresh live alerts strip
+            const alertsStrip = document.getElementById("admin-alerts-strip");
+            if (alertsStrip && Array.isArray(data.alerts)) {
+                if (data.alerts.length === 0) {
+                    alertsStrip.innerHTML = '<span class="small fw-semibold text-muted me-1">Alerts:</span><span class="status-badge status-completed"><i class="fa-solid fa-circle-check" aria-hidden="true"></i><span>All clear</span></span>';
+                } else {
+                    const chipsHtml = data.alerts.map((al) => {
+                        const cls = al.level === "danger" ? "status-skipped" : "status-waiting";
+                        const icon = al.level === "danger" ? "fa-circle-exclamation" : "fa-triangle-exclamation";
+                        return `<span class="status-badge ${cls}"><i class="fa-solid ${icon}" aria-hidden="true"></i><span>${escapeHTML(al.message)}</span></span>`;
+                    }).join("");
+                    alertsStrip.innerHTML = `<span class="small fw-semibold text-muted me-1">Alerts:</span>${chipsHtml}`;
+                }
+            }
+
             if (liveDot) {
                 liveDot.classList.add("blink");
                 setTimeout(() => liveDot.classList.remove("blink"), 200);
@@ -576,6 +591,115 @@ function initAdminDashboard() {
         pollAdminStats();
         pollLiveDoctors();
     }, 10000);
+
+    // Reports Card: two teal-palette charts created once and updated by range selector
+    const reportApiUrl = appEl.dataset.reportApiUrl;
+    const reportCsvUrl = appEl.dataset.reportCsvUrl;
+    const dailyCanvas = document.getElementById("reportDailyChart");
+    const deptCanvas = document.getElementById("reportDeptChart");
+    if (reportApiUrl && dailyCanvas && deptCanvas) {
+        const tealPalette = ["#0B7A75", "#149C95", "#5EC4BE", "#0F766E", "#2DD4BF", "#99F6E4", "#115E59"];
+        const reportDailyChart = new Chart(dailyCanvas, {
+            type: "line",
+            data: {
+                labels: [],
+                datasets: [
+                    {
+                        label: "Visits",
+                        data: [],
+                        borderColor: "#0B7A75",
+                        backgroundColor: "rgba(11, 122, 117, 0.18)",
+                        pointBackgroundColor: "#0B7A75",
+                        fill: true,
+                        tension: 0.3,
+                    },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { display: false } },
+                scales: {
+                    x: { grid: { display: false } },
+                    y: { beginAtZero: true, ticks: { precision: 0 }, grid: gridOptions },
+                },
+            },
+        });
+
+        const reportDeptChart = new Chart(deptCanvas, {
+            type: "doughnut",
+            data: {
+                labels: [],
+                datasets: [
+                    {
+                        data: [],
+                        backgroundColor: tealPalette,
+                        borderWidth: 0,
+                    },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                cutout: "62%",
+                plugins: {
+                    legend: { position: "bottom", labels: { boxWidth: 12, padding: 10 } },
+                },
+            },
+        });
+
+        async function loadReport(rangeKey) {
+            try {
+                const resp = await fetch(`${reportApiUrl}?range=${encodeURIComponent(rangeKey)}`, {
+                    headers: { Accept: "application/json" },
+                });
+                if (!resp.ok) return;
+                const rep = await resp.json();
+
+                const setVal = (id, val) => {
+                    const el = document.getElementById(id);
+                    if (el) el.textContent = val;
+                };
+                setVal("report-total-visits", rep.total_visits);
+                setVal("report-completed", rep.completed);
+                setVal("report-cancelled", rep.cancelled);
+                setVal("report-skipped", rep.skipped);
+                setVal("report-avg-wait", rep.avg_wait_minutes);
+                setVal("report-avg-consult", rep.avg_consult_minutes);
+                setVal("report-busiest-hour", rep.busiest_hour || "—");
+
+                const exportLink = document.getElementById("report-export-csv");
+                if (exportLink && reportCsvUrl) {
+                    exportLink.href = `${reportCsvUrl}?range=${encodeURIComponent(rep.range)}`;
+                }
+
+                reportDailyChart.data.labels = rep.visits_per_day.map((d) => d.date);
+                reportDailyChart.data.datasets[0].data = rep.visits_per_day.map((d) => d.count);
+                reportDailyChart.update();
+
+                reportDeptChart.data.labels = rep.visits_per_department.map((d) => d.department);
+                reportDeptChart.data.datasets[0].data = rep.visits_per_department.map((d) => d.count);
+                reportDeptChart.data.datasets[0].backgroundColor = rep.visits_per_department.map(
+                    (_, idx) => tealPalette[idx % tealPalette.length]
+                );
+                reportDeptChart.update();
+            } catch (err) {
+                // Keep previous report chart state on transient errors
+            }
+        }
+
+        const rangeChips = document.getElementById("report-range-chips");
+        if (rangeChips) {
+            rangeChips.querySelectorAll("[data-report-range]").forEach((btn) => {
+                btn.addEventListener("click", () => {
+                    rangeChips.querySelectorAll("[data-report-range]").forEach((b) => b.classList.remove("active"));
+                    btn.classList.add("active");
+                    loadReport(btn.dataset.reportRange || "today");
+                });
+            });
+        }
+        loadReport("today");
+    }
 }
 
 // Initialize and auto-dismiss flashed Bootstrap toasts after 5 seconds
@@ -1040,6 +1164,62 @@ function initPatientRequestNotifications() {
     setInterval(pollMyRequests, 10000);
 }
 
+// Admin Doctors Edit toggle, Users search/role filter, and Activity action filter
+function initAdminManagementHelpers() {
+    document.querySelectorAll(".btn-edit-doctor").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            const row = document.getElementById(btn.dataset.target || "");
+            if (row) row.classList.toggle("d-none");
+        });
+    });
+
+    const userSearch = document.getElementById("user-search");
+    const roleChips = document.getElementById("user-role-chips");
+    const userRows = document.querySelectorAll("[data-user-row]");
+    if (userRows.length > 0) {
+        let activeRole = "all";
+
+        function filterUsers() {
+            const q = userSearch ? userSearch.value.trim().toLowerCase() : "";
+            userRows.forEach((row) => {
+                const name = row.dataset.name || "";
+                const email = row.dataset.email || "";
+                const phone = row.dataset.phone || "";
+                const role = row.dataset.role || "";
+                const matchesQuery = !q || name.includes(q) || email.includes(q) || phone.includes(q);
+                const matchesRole = activeRole === "all" || role === activeRole;
+                row.classList.toggle("d-none", !(matchesQuery && matchesRole));
+            });
+        }
+
+        if (userSearch) {
+            userSearch.addEventListener("input", filterUsers);
+        }
+        if (roleChips) {
+            roleChips.querySelectorAll("[data-user-role]").forEach((chip) => {
+                chip.addEventListener("click", () => {
+                    roleChips.querySelectorAll("[data-user-role]").forEach((c) => c.classList.remove("active"));
+                    chip.classList.add("active");
+                    activeRole = chip.dataset.userRole || "all";
+                    filterUsers();
+                });
+            });
+        }
+    }
+
+    const actSelect = document.getElementById("activity-action-filter");
+    const actRows = document.querySelectorAll("[data-activity-row]");
+    if (actSelect && actRows.length > 0) {
+        actSelect.addEventListener("change", () => {
+            const chosen = actSelect.value || "all";
+            actRows.forEach((row) => {
+                const match = chosen === "all" || row.dataset.action === chosen;
+                row.classList.toggle("d-none", !match);
+            });
+        });
+    }
+}
+
 document.addEventListener("DOMContentLoaded", () => {
     initFlashToasts();
     initConfirmDialogs();
@@ -1056,4 +1236,5 @@ document.addEventListener("DOMContentLoaded", () => {
     initAdminDashboard();
     initAdminTabsAndPatients();
     initAddDoctorDepartmentToggle();
+    initAdminManagementHelpers();
 });

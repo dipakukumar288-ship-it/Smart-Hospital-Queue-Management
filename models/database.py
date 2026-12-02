@@ -24,6 +24,8 @@ class User(UserMixin, db.Model):
     phone = db.Column(db.String(20), nullable=False, default="")
     # Allowed roles: "patient", "doctor", "receptionist", "admin"
     role = db.Column(db.String(20), nullable=False, default="patient")
+    # Admins can disable/enable accounts; disabled accounts cannot log in
+    is_active = db.Column(db.Boolean, nullable=False, default=True)
 
     def set_password(self, password):
         """Hash the plain-text password and store the hash."""
@@ -53,6 +55,7 @@ class Doctor(db.Model):
     is_active = db.Column(db.Boolean, nullable=False, default=True)
     # Doctors can pause their queue for a short break
     is_paused = db.Column(db.Boolean, nullable=False, default=False)
+    paused_at = db.Column(db.DateTime, nullable=True)
     # Automatically call the next Waiting patient after completing a consultation
     auto_call_next = db.Column(db.Boolean, nullable=False, default=False)
     # Daily patient cap (None means unlimited)
@@ -124,3 +127,21 @@ class ConsultRequest(db.Model):
 
     def __repr__(self):
         return f"<ConsultRequest {self.department} ({self.status})>"
+
+
+class ActivityLog(db.Model):
+    """Audit trail recording administrative and queue configuration events."""
+
+    __tablename__ = "activity_log"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
+    role = db.Column(db.String(20), nullable=False, default="system")
+    action = db.Column(db.String(100), nullable=False)
+    details = db.Column(db.Text, nullable=False, default="")
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+
+    user = db.relationship("User", foreign_keys=[user_id], backref="activity_logs")
+
+    def __repr__(self):
+        return f"<ActivityLog {self.action} ({self.role})>"

@@ -3,14 +3,17 @@ Smart Hospital Queue Management System (HS07)
 Phase 6 (Part A): Input validation, error pages, and access audit.
 """
 
+import csv
 from datetime import date, datetime, timedelta
 from functools import wraps
+import io
 import os
 import re
 import secrets
 import socket
+import string
 
-from flask import Flask, flash, jsonify, redirect, render_template, request, url_for
+from flask import Flask, Response, flash, jsonify, redirect, render_template, request, session, url_for
 from flask_login import (
     LoginManager,
     current_user,
@@ -20,7 +23,7 @@ from flask_login import (
 )
 
 from migrate import ensure_schema
-from models.database import Appointment, ConsultRequest, Doctor, User, db
+from models.database import ActivityLog, Appointment, ConsultRequest, Doctor, User, db
 from utils import (
     ACTIVE_QUEUE_STATUSES,
     STANDARD_DEPARTMENTS,
@@ -32,9 +35,12 @@ from utils import (
     estimate_wait,
     format_doctor_title,
     generate_token,
+    get_admin_report,
     get_admin_stats,
     get_live_doctors_stats,
+    log_activity,
     normalize_department,
+    report_date_range,
 )
 
 
@@ -80,6 +86,24 @@ ROLE_DASHBOARDS = {
 def load_user(user_id):
     """Tell Flask-Login how to load a user from the session user ID."""
     return db.session.get(User, int(user_id))
+
+
+@app.before_request
+def enforce_active_user():
+    """Immediately log out any session user whose account was disabled."""
+    user_id = session.get("_user_id")
+    if not user_id:
+        return None
+    try:
+        user = db.session.get(User, int(user_id))
+    except (TypeError, ValueError):
+        return None
+    if user and not user.is_active:
+        logout_user()
+        if request.path.startswith("/api/"):
+            return jsonify({"error": "This account is disabled."}), 401
+        flash("This account is disabled", "danger")
+        return redirect(url_for("login"))
 
 
 @login_manager.unauthorized_handler
@@ -233,6 +257,10 @@ def login():
         user = User.query.filter_by(email=email).first()
         if not user or not user.check_password(password):
             flash("Invalid email or password.", "danger")
+            return render_template("login.html")
+
+        if not user.is_active:
+            flash("This account is disabled", "danger")
             return render_template("login.html")
 
         # Log the user in and send them to their role dashboard
@@ -542,6 +570,7 @@ def cancel_appointment(appointment_id):
 
     appointment.status = "Cancelled"
     db.session.commit()
+    log_activity("Cancel Appointment", f"Cancelled token {appointment.token_number}")
     flash("Booking cancelled", "info")
     return redirect(url_for("patient_dashboard"))
 
@@ -806,6 +835,8 @@ def update_appointment_status(appointment_id):
                     auto_called_token = next_waiting.token_number
 
     db.session.commit()
+    if new_status == "Cancelled":
+        log_activity("Cancel Appointment", f"Cancelled token {appointment.token_number}")
     if auto_called_token:
         flash(
             f"Token {appointment.token_number} updated to Completed. Auto-calling {auto_called_token}.",
@@ -826,7 +857,12 @@ def toggle_doctor_pause():
         return redirect(url_for("doctor_dashboard"))
 
     doctor.is_paused = not doctor.is_paused
+    doctor.paused_at = datetime.now() if doctor.is_paused else None
     db.session.commit()
+    log_activity(
+        "Doctor Pause" if doctor.is_paused else "Doctor Resume",
+        f"{doctor.user.name} {'paused queue' if doctor.is_paused else 'resumed queue'}",
+    )
 
     if doctor.is_paused:
         flash("You are on a break", "warning")
@@ -925,6 +961,7 @@ def set_doctor_daily_limit():
 
     doctor.max_patients_per_day = daily_limit
     db.session.commit()
+    log_activity("Change Daily Limit", f"{doctor.user.name} daily limit set to {daily_limit}")
     flash(f"Daily patient limit set to {daily_limit}.", "success")
     return redirect(url_for("doctor_dashboard"))
 
@@ -1246,19 +1283,71 @@ def admin_dashboard():
             }
         )
 
+    # Per-doctor aggregate stats (today booked, total seen ever, average real consult minutes)
+    doctor_stats = {}
+    for doc in doctors_list:
+        doc_all = [a for a in all_appts if a.doctor_id == doc.id]
+        total_seen_ever = sum(1 for a in doc_all if a.status == "Completed")
+        real_durations = [
+            (a.completed_at - a.called_at).total_seconds() / 60.0
+            for a in doc_all
+            if a.status == "Completed"
+            and a.called_at is not None
+            and a.completed_at is not None
+            and a.completed_at >= a.called_at
+        ]
+        avg_real_consult = (
+            round(sum(real_durations) / len(real_durations), 1)
+            if real_durations
+            else None
+        )
+        doctor_stats[doc.id] = {
+            "booked_today": booked_counts.get(doc.id, 0),
+            "total_seen_ever": total_seen_ever,
+            "avg_real_consult_minutes": avg_real_consult,
+        }
+
+    # Departments overview card (all standard + historical departments)
+    all_depts = get_all_departments()
+    department_summary = []
+    for dept in all_depts:
+        dept_active_docs = [d for d in active_doctors if d.specialization == dept]
+        dept_waiting = sum(waiting_counts.get(d.id, 0) for d in dept_active_docs)
+        department_summary.append(
+            {
+                "name": dept,
+                "active_count": len(dept_active_docs),
+                "waiting_today": dept_waiting,
+            }
+        )
+
+    activity_logs = (
+        ActivityLog.query.order_by(ActivityLog.created_at.desc(), ActivityLog.id.desc())
+        .limit(100)
+        .all()
+    )
+    activity_actions = sorted({entry.action for entry in activity_logs})
+    initial_report = get_admin_report("today", today)
+
     return render_template(
         "admin/dashboard.html",
         stats=stats,
+        alerts=stats["alerts"],
+        initial_report=initial_report,
         live_doctors=live_doctors,
         doctors=doctors_list,
+        doctor_stats=doctor_stats,
         active_doctors=active_doctors,
         waiting_counts=waiting_counts,
         booked_counts=booked_counts,
-        department_options=get_all_departments(),
+        department_options=all_depts,
+        department_summary=department_summary,
         users=users_list,
         pending_requests=pending_requests,
         history_requests=history_requests,
         patients_rows=patients_rows,
+        activity_logs=activity_logs,
+        activity_actions=activity_actions,
         today_str=today.isoformat(),
     )
 
@@ -1279,6 +1368,85 @@ def api_admin_doctors():
     if current_user.role != "admin":
         return jsonify({"error": "Access denied."}), 403
     return jsonify(get_live_doctors_stats(date.today()))
+
+
+# API: Admin report counts JSON for today / 7d / 30d (admin only, no patient names)
+@app.route("/api/admin/report")
+@login_required
+def api_admin_report():
+    if current_user.role != "admin":
+        return jsonify({"error": "Access denied."}), 403
+    range_key = request.args.get("range", "today").strip()
+    return jsonify(get_admin_report(range_key, date.today()))
+
+
+# Admin-only: Export report CSV for today / 7d / 30d (no patient names, phones, or symptoms)
+@app.route("/admin/report.csv")
+@role_required("admin")
+def admin_report_csv():
+    range_key = request.args.get("range", "today").strip()
+    norm_key, start_date, end_date = report_date_range(range_key, date.today())
+    appts = (
+        Appointment.query.filter(
+            Appointment.date >= start_date,
+            Appointment.date <= end_date,
+        )
+        .order_by(Appointment.date.asc(), Appointment.token_number.asc())
+        .all()
+    )
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["Date", "Token", "Doctor", "Department", "Status", "Created", "Called", "Completed"])
+    for appt in appts:
+        writer.writerow(
+            [
+                appt.date.isoformat(),
+                appt.token_number,
+                appt.doctor.user.name if appt.doctor and appt.doctor.user else "",
+                appt.department or (appt.doctor.specialization if appt.doctor else ""),
+                appt.status,
+                appt.created_at.strftime("%Y-%m-%d %H:%M") if appt.created_at else "",
+                appt.called_at.strftime("%Y-%m-%d %H:%M") if appt.called_at else "",
+                appt.completed_at.strftime("%Y-%m-%d %H:%M") if appt.completed_at else "",
+            ]
+        )
+
+    return Response(
+        output.getvalue(),
+        mimetype="text/csv",
+        headers={"Content-Disposition": f"attachment; filename=hospital_report_{norm_key}.csv"},
+    )
+
+
+# Admin-only: Export last 100 activity log entries as CSV
+@app.route("/admin/activity.csv")
+@role_required("admin")
+def admin_activity_csv():
+    logs = (
+        ActivityLog.query.order_by(ActivityLog.created_at.desc(), ActivityLog.id.desc())
+        .limit(100)
+        .all()
+    )
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["Time", "Who", "Role", "Action", "Details"])
+    for entry in logs:
+        writer.writerow(
+            [
+                entry.created_at.strftime("%Y-%m-%d %H:%M:%S") if entry.created_at else "",
+                entry.user.name if entry.user else "System",
+                entry.role,
+                entry.action,
+                entry.details,
+            ]
+        )
+
+    return Response(
+        output.getvalue(),
+        mimetype="text/csv",
+        headers={"Content-Disposition": "attachment; filename=activity_log.csv"},
+    )
 
 
 # Admin-only: Assign a Pending ConsultRequest to an active doctor and create an Appointment
@@ -1339,6 +1507,10 @@ def admin_assign_request(req_id):
     consult_req.status = "Assigned"
     consult_req.appointment_id = new_appt.id
     db.session.commit()
+    log_activity(
+        "Assign Request",
+        f"Assigned token {new_appt.token_number} to {consult_req.patient.name} ({doctor.user.name})",
+    )
 
     flash(f"Assigned token {new_appt.token_number} to {consult_req.patient.name}.", "success")
     return redirect(url_for("admin_dashboard") + "#tab-requests")
@@ -1361,6 +1533,10 @@ def admin_reject_request(req_id):
     consult_req.status = "Rejected"
     consult_req.admin_note = admin_note or None
     db.session.commit()
+    log_activity(
+        "Reject Request",
+        f"Rejected {consult_req.department} request for {consult_req.patient.name}",
+    )
 
     flash("Request rejected.", "info")
     return redirect(url_for("admin_dashboard") + "#tab-requests")
@@ -1419,6 +1595,10 @@ def admin_reassign_appointment(appointment_id):
     )
     old_appt.status = "Cancelled"
     db.session.commit()
+    log_activity(
+        "Reassign Appointment",
+        f"Moved {old_token} to {new_appt.token_number} ({new_doctor.user.name})",
+    )
 
     flash(f"Moved {old_token} to {new_appt.token_number}.", "success")
     return redirect(url_for("admin_dashboard") + "#tab-patients")
@@ -1502,9 +1682,68 @@ def admin_add_doctor():
     )
     db.session.add(doc_profile)
     db.session.commit()
+    log_activity("Add Doctor", f"Added {name} ({specialization}, prefix {prefix})")
 
     flash(f"Doctor {name} (prefix {prefix}) added successfully.", "success")
-    return redirect(url_for("admin_dashboard"))
+    return redirect(url_for("admin_dashboard") + "#tab-doctors")
+
+
+# Admin-only: Edit a doctor's profile (name, phone, specialization, room_no, avg_consult_minutes, max_patients_per_day)
+@app.route("/admin/doctors/<int:doctor_id>/edit", methods=["POST"])
+@role_required("admin")
+def admin_edit_doctor(doctor_id):
+    doctor = db.session.get(Doctor, doctor_id)
+    if not doctor:
+        flash("Doctor not found.", "danger")
+        return redirect(url_for("admin_dashboard") + "#tab-doctors")
+
+    name = request.form.get("name", "").strip()
+    phone = request.form.get("phone", "").strip()
+    specialization_raw = request.form.get("specialization", "").strip()
+    specialization = normalize_department(specialization_raw)
+    room_no = request.form.get("room_no", "").strip()
+    avg_minutes_raw = request.form.get("avg_consult_minutes", "").strip()
+    max_patients_raw = request.form.get("max_patients_per_day", "").strip()
+
+    if not name or not phone or not specialization or not room_no or not avg_minutes_raw or not max_patients_raw:
+        flash("Please fill in all doctor fields.", "danger")
+        return redirect(url_for("admin_dashboard") + "#tab-doctors")
+
+    if not is_valid_phone(phone):
+        flash("Phone number must be exactly 10 digits.", "danger")
+        return redirect(url_for("admin_dashboard") + "#tab-doctors")
+
+    try:
+        avg_consult_minutes = int(avg_minutes_raw)
+        if avg_consult_minutes < 1 or avg_consult_minutes > 60:
+            raise ValueError
+    except ValueError:
+        flash("Average consultation minutes must be between 1 and 60.", "danger")
+        return redirect(url_for("admin_dashboard") + "#tab-doctors")
+
+    try:
+        max_patients_per_day = int(max_patients_raw)
+        if max_patients_per_day < 1 or max_patients_per_day > 200:
+            raise ValueError
+    except ValueError:
+        flash("Max patients per day must be between 1 and 200.", "danger")
+        return redirect(url_for("admin_dashboard") + "#tab-doctors")
+
+    limit_changed = doctor.max_patients_per_day != max_patients_per_day
+    doctor.user.name = name
+    doctor.user.phone = phone
+    doctor.specialization = specialization
+    doctor.room_no = room_no
+    doctor.avg_consult_minutes = avg_consult_minutes
+    doctor.max_patients_per_day = max_patients_per_day
+    db.session.commit()
+
+    log_activity("Edit Doctor", f"Updated {name} ({specialization}, Room {room_no})")
+    if limit_changed:
+        log_activity("Change Daily Limit", f"{name} daily limit set to {max_patients_per_day}")
+
+    flash(f"Updated {name}.", "success")
+    return redirect(url_for("admin_dashboard") + "#tab-doctors")
 
 
 # Admin-only: Deactivate a doctor (only if no active appointments today)
@@ -1530,6 +1769,7 @@ def admin_deactivate_doctor(doctor_id):
 
     doctor.is_active = False
     db.session.commit()
+    log_activity("Deactivate Doctor", f"Deactivated {doctor.user.name}")
     flash(f"{doctor.user.name} has been deactivated.", "info")
     return redirect(url_for("admin_dashboard"))
 
@@ -1545,8 +1785,104 @@ def admin_activate_doctor(doctor_id):
 
     doctor.is_active = True
     db.session.commit()
+    log_activity("Activate Doctor", f"Activated {doctor.user.name}")
     flash(f"{doctor.user.name} has been activated.", "success")
     return redirect(url_for("admin_dashboard"))
+
+
+# Admin-only: Disable or enable a user account
+@app.route("/admin/users/<int:user_id>/toggle-active", methods=["POST"])
+@role_required("admin")
+def admin_toggle_user_active(user_id):
+    user = db.session.get(User, user_id)
+    if not user:
+        flash("User not found.", "danger")
+        return redirect(url_for("admin_dashboard") + "#tab-users")
+
+    if user.id == current_user.id:
+        flash("You cannot disable your own account.", "danger")
+        return redirect(url_for("admin_dashboard") + "#tab-users")
+
+    if user.role == "admin" and user.is_active:
+        active_admins = User.query.filter_by(role="admin", is_active=True).count()
+        if active_admins <= 1:
+            flash("Cannot disable the last active admin.", "danger")
+            return redirect(url_for("admin_dashboard") + "#tab-users")
+
+    user.is_active = not user.is_active
+    db.session.commit()
+    action_label = "Enable User" if user.is_active else "Disable User"
+    log_activity(action_label, f"{action_label} ({user.email})")
+    flash(
+        f"{user.name} has been {'enabled' if user.is_active else 'disabled'}.",
+        "success" if user.is_active else "info",
+    )
+    return redirect(url_for("admin_dashboard") + "#tab-users")
+
+
+# Admin-only: Generate random 8-char temporary password and show it once in a flash message
+@app.route("/admin/users/<int:user_id>/reset-password", methods=["POST"])
+@role_required("admin")
+def admin_reset_user_password(user_id):
+    user = db.session.get(User, user_id)
+    if not user:
+        flash("User not found.", "danger")
+        return redirect(url_for("admin_dashboard") + "#tab-users")
+
+    alphabet = string.ascii_letters + string.digits
+    temp_password = "".join(secrets.choice(alphabet) for _ in range(8))
+    user.set_password(temp_password)
+    db.session.commit()
+
+    # Never store the temporary password in the activity log
+    log_activity("Reset Password", f"Reset password for {user.email}")
+    flash(f"Temporary password for {user.email}: {temp_password}", "warning")
+    return redirect(url_for("admin_dashboard") + "#tab-users")
+
+
+# Admin-only: Create a new receptionist account (same validation rules as register)
+@app.route("/admin/users/add-receptionist", methods=["POST"])
+@role_required("admin")
+def admin_add_receptionist():
+    name = request.form.get("name", "").strip()
+    email = request.form.get("email", "").strip().lower()
+    phone = request.form.get("phone", "").strip()
+    password = request.form.get("password", "").strip()
+
+    if not name or not email or not phone or not password:
+        flash("Please fill in all receptionist fields.", "danger")
+        return redirect(url_for("admin_dashboard") + "#tab-users")
+
+    if not is_valid_email(email):
+        flash("Please enter a valid email address.", "danger")
+        return redirect(url_for("admin_dashboard") + "#tab-users")
+
+    if not is_valid_phone(phone):
+        flash("Phone number must be exactly 10 digits.", "danger")
+        return redirect(url_for("admin_dashboard") + "#tab-users")
+
+    if len(password) < 6:
+        flash("Password must be at least 6 characters long.", "danger")
+        return redirect(url_for("admin_dashboard") + "#tab-users")
+
+    if User.query.filter_by(email=email).first():
+        flash("An account with this email already exists.", "danger")
+        return redirect(url_for("admin_dashboard") + "#tab-users")
+
+    rec_user = User(
+        name=name,
+        email=email,
+        phone=phone,
+        role="receptionist",
+        is_active=True,
+    )
+    rec_user.set_password(password)
+    db.session.add(rec_user)
+    db.session.commit()
+
+    log_activity("Add Receptionist", f"Added receptionist {email}")
+    flash(f"Receptionist {name} added successfully.", "success")
+    return redirect(url_for("admin_dashboard") + "#tab-users")
 
 
 # Prevent browser caching on authenticated pages so Back after logout shows no data

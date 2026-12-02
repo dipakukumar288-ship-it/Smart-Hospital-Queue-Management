@@ -21,6 +21,8 @@
     id="admin-dashboard-app"
     data-api-url="{{ url_for('api_admin_stats') }}"
     data-doctors-api-url="{{ url_for('api_admin_doctors') }}"
+    data-report-api-url="{{ url_for('api_admin_report') }}"
+    data-report-csv-url="{{ url_for('admin_report_csv') }}"
 >
     <!-- Welcome Header with Live Indicator -->
     <div class="card mb-4">
@@ -139,11 +141,46 @@
                 <span>Users</span>
             </button>
         </li>
+        <li class="nav-item" role="presentation">
+            <button
+                class="nav-link"
+                id="activity-tab"
+                data-bs-toggle="pill"
+                data-bs-target="#tab-activity"
+                type="button"
+                role="tab"
+                aria-controls="tab-activity"
+                aria-selected="false"
+            >
+                <i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i>
+                <span>Activity</span>
+            </button>
+        </li>
     </ul>
 
     <div class="tab-content" id="adminTabsContent">
         <!-- TAB 1: OVERVIEW -->
         <div class="tab-pane fade show active" id="tab-overview" role="tabpanel" aria-labelledby="overview-tab">
+            <!-- Live Alerts Strip -->
+            <div class="card mb-3">
+                <div class="card-body py-2 px-3 d-flex flex-wrap align-items-center gap-2" id="admin-alerts-strip" aria-live="polite">
+                    <span class="small fw-semibold text-muted me-1">Alerts:</span>
+                    {% if alerts %}
+                        {% for alert in alerts %}
+                            <span class="status-badge {{ 'status-skipped' if alert.level == 'danger' else 'status-waiting' }}">
+                                <i class="fa-solid {{ 'fa-circle-exclamation' if alert.level == 'danger' else 'fa-triangle-exclamation' }}" aria-hidden="true"></i>
+                                <span>{{ alert.message }}</span>
+                            </span>
+                        {% endfor %}
+                    {% else %}
+                        <span class="status-badge status-completed">
+                            <i class="fa-solid fa-circle-check" aria-hidden="true"></i>
+                            <span>All clear</span>
+                        </span>
+                    {% endif %}
+                </div>
+            </div>
+
             <!-- 4 KPI Summary Cards -->
             <div class="row g-3 mb-3">
                 <div class="col-6 col-md-3">
@@ -236,6 +273,75 @@
                         </div>
                         <div class="card-body" style="height: 280px;">
                             <canvas id="statusBreakdownChart"></canvas>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Reports Card -->
+            <div class="card mt-4" id="admin-reports-card">
+                <div class="card-header d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2">
+                    <h2 class="h5 fw-bold mb-0">Reports</h2>
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <div class="filter-chips" id="report-range-chips" role="group" aria-label="Report date range">
+                            <button type="button" class="filter-chip active" data-report-range="today">Today</button>
+                            <button type="button" class="filter-chip" data-report-range="7d">Last 7 days</button>
+                            <button type="button" class="filter-chip" data-report-range="30d">Last 30 days</button>
+                        </div>
+                        <a
+                            id="report-export-csv"
+                            href="{{ url_for('admin_report_csv', range='today') }}"
+                            class="btn btn-outline-primary"
+                            aria-label="Export report CSV"
+                        >
+                            <i class="fa-solid fa-download" aria-hidden="true"></i>
+                            <span>Export CSV</span>
+                        </a>
+                    </div>
+                </div>
+                <div class="card-body">
+                    <div class="row g-3 mb-4 text-center">
+                        <div class="col-6 col-md-2">
+                            <div class="text-muted small">Total Visits</div>
+                            <div id="report-total-visits" class="token-text h5 fw-bold mb-0">{{ initial_report.total_visits }}</div>
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <div class="text-muted small">Completed</div>
+                            <div id="report-completed" class="token-text h5 fw-bold text-success mb-0">{{ initial_report.completed }}</div>
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <div class="text-muted small">Cancelled</div>
+                            <div id="report-cancelled" class="token-text h5 fw-bold mb-0">{{ initial_report.cancelled }}</div>
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <div class="text-muted small">Skipped</div>
+                            <div id="report-skipped" class="token-text h5 fw-bold mb-0">{{ initial_report.skipped }}</div>
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <div class="text-muted small">Avg Wait / Consult</div>
+                            <div class="small fw-bold">
+                                <span id="report-avg-wait" class="token-text">{{ initial_report.avg_wait_minutes }}</span>m /
+                                <span id="report-avg-consult" class="token-text">{{ initial_report.avg_consult_minutes }}</span>m
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <div class="text-muted small">Busiest Hour</div>
+                            <div id="report-busiest-hour" class="token-text h6 fw-bold mb-0">{{ initial_report.busiest_hour or '—' }}</div>
+                        </div>
+                    </div>
+
+                    <div class="row g-4">
+                        <div class="col-12 col-lg-7">
+                            <h3 class="h6 fw-bold mb-2">Daily Visits</h3>
+                            <div style="height: 240px;">
+                                <canvas id="reportDailyChart"></canvas>
+                            </div>
+                        </div>
+                        <div class="col-12 col-lg-5">
+                            <h3 class="h6 fw-bold mb-2">Visits by Department</h3>
+                            <div style="height: 240px;">
+                                <canvas id="reportDeptChart"></canvas>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -627,24 +733,38 @@
                                     <th>Name</th>
                                     <th>Specialization</th>
                                     <th>Room</th>
-                                    <th>Avg Minutes</th>
-                                    <th>Daily Limit</th>
+                                    <th>Today's Booked</th>
+                                    <th>Total Seen</th>
+                                    <th>Avg Consult</th>
                                     <th>Status</th>
                                     <th>Action</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {% for doc in doctors %}
+                                    {% set dstat = doctor_stats.get(doc.id, {}) %}
                                     <tr>
-                                        <td class="fw-semibold">{{ doc.user.name }}</td>
+                                        <td>
+                                            <div class="fw-semibold">{{ doc.user.name }}</div>
+                                            <div class="small text-muted">
+                                                Prefix {{ doc.prefix }} &bull; {{ doc.user.phone or '—' }}
+                                            </div>
+                                        </td>
                                         <td>{{ doc.specialization }}</td>
                                         <td>{{ doc.room_no }}</td>
-                                        <td>{{ doc.avg_consult_minutes }}</td>
                                         <td class="small">
-                                            <span class="token-text fw-semibold">{{ booked_counts.get(doc.id, 0) }}</span>
+                                            <span class="token-text fw-semibold">{{ dstat.get('booked_today', 0) }}</span>
                                             /
                                             <span class="token-text">{{ doc.max_patients_per_day if doc.max_patients_per_day is not none else 'Unlimited' }}</span>
-                                            booked today
+                                        </td>
+                                        <td class="token-text">{{ dstat.get('total_seen_ever', 0) }}</td>
+                                        <td class="small">
+                                            {% if dstat.get('avg_real_consult_minutes') is not none %}
+                                                <span class="token-text">{{ dstat.get('avg_real_consult_minutes') }}</span> min
+                                            {% else %}
+                                                <span class="text-muted">&mdash;</span>
+                                            {% endif %}
+                                            <div class="text-muted">({{ doc.avg_consult_minutes }}m target)</div>
                                         </td>
                                         <td>
                                             {% if doc.is_active %}
@@ -658,21 +778,75 @@
                                                     <span>Inactive</span>
                                                 </span>
                                             {% endif %}
+                                            {% if doc.is_paused %}
+                                                <span class="status-badge status-waiting ms-1">
+                                                    <i class="fa-solid fa-pause" aria-hidden="true"></i>
+                                                    <span>On break</span>
+                                                </span>
+                                            {% endif %}
                                         </td>
                                         <td>
-                                            {% if doc.is_active %}
-                                                <form
-                                                    method="POST"
-                                                    action="{{ url_for('admin_deactivate_doctor', doctor_id=doc.id) }}"
-                                                    data-confirm="Deactivate this doctor?"
+                                            <div class="d-flex flex-wrap gap-2">
+                                                <button
+                                                    type="button"
+                                                    class="btn btn-outline-primary btn-edit-doctor"
+                                                    data-target="edit-doc-row-{{ doc.id }}"
+                                                    aria-label="Edit {{ doc.user.name }}"
                                                 >
-                                                    <button type="submit" class="btn btn-outline-danger btn-sm">Deactivate</button>
-                                                </form>
-                                            {% else %}
-                                                <form method="POST" action="{{ url_for('admin_activate_doctor', doctor_id=doc.id) }}">
-                                                    <button type="submit" class="btn btn-outline-primary btn-sm">Activate</button>
-                                                </form>
-                                            {% endif %}
+                                                    Edit
+                                                </button>
+                                                {% if doc.is_active %}
+                                                    <form
+                                                        method="POST"
+                                                        action="{{ url_for('admin_deactivate_doctor', doctor_id=doc.id) }}"
+                                                        data-confirm="Deactivate this doctor?"
+                                                    >
+                                                        <button type="submit" class="btn btn-outline-danger">Deactivate</button>
+                                                    </form>
+                                                {% else %}
+                                                    <form method="POST" action="{{ url_for('admin_activate_doctor', doctor_id=doc.id) }}">
+                                                        <button type="submit" class="btn btn-outline-primary">Activate</button>
+                                                    </form>
+                                                {% endif %}
+                                            </div>
+                                        </td>
+                                    </tr>
+                                    <tr id="edit-doc-row-{{ doc.id }}" class="d-none bg-light">
+                                        <td colspan="8">
+                                            <form
+                                                method="POST"
+                                                action="{{ url_for('admin_edit_doctor', doctor_id=doc.id) }}"
+                                                class="row g-2 align-items-end p-2"
+                                            >
+                                                <div class="col-12 col-md-3">
+                                                    <label for="edit-name-{{ doc.id }}" class="form-label small fw-semibold mb-1">Name</label>
+                                                    <input type="text" id="edit-name-{{ doc.id }}" name="name" class="form-control" value="{{ doc.user.name }}" required>
+                                                </div>
+                                                <div class="col-6 col-md-2">
+                                                    <label for="edit-phone-{{ doc.id }}" class="form-label small fw-semibold mb-1">Phone</label>
+                                                    <input type="text" id="edit-phone-{{ doc.id }}" name="phone" class="form-control" value="{{ doc.user.phone }}" pattern="\d{10}" required>
+                                                </div>
+                                                <div class="col-6 col-md-2">
+                                                    <label for="edit-spec-{{ doc.id }}" class="form-label small fw-semibold mb-1">Specialization</label>
+                                                    <input type="text" id="edit-spec-{{ doc.id }}" name="specialization" class="form-control" value="{{ doc.specialization }}" required>
+                                                </div>
+                                                <div class="col-4 col-md-1">
+                                                    <label for="edit-room-{{ doc.id }}" class="form-label small fw-semibold mb-1">Room</label>
+                                                    <input type="text" id="edit-room-{{ doc.id }}" name="room_no" class="form-control" value="{{ doc.room_no }}" required>
+                                                </div>
+                                                <div class="col-4 col-md-1">
+                                                    <label for="edit-avg-{{ doc.id }}" class="form-label small fw-semibold mb-1">Avg m</label>
+                                                    <input type="number" id="edit-avg-{{ doc.id }}" name="avg_consult_minutes" class="form-control" min="1" max="60" value="{{ doc.avg_consult_minutes }}" required>
+                                                </div>
+                                                <div class="col-4 col-md-1">
+                                                    <label for="edit-max-{{ doc.id }}" class="form-label small fw-semibold mb-1">Max/day</label>
+                                                    <input type="number" id="edit-max-{{ doc.id }}" name="max_patients_per_day" class="form-control" min="1" max="200" value="{{ doc.max_patients_per_day if doc.max_patients_per_day is not none else 30 }}" required>
+                                                </div>
+                                                <div class="col-12 col-md-2">
+                                                    <div class="small text-muted mb-1">{{ doc.user.email }} ({{ doc.prefix }})</div>
+                                                    <button type="submit" class="btn btn-primary w-100">Save</button>
+                                                </div>
+                                            </form>
                                         </td>
                                     </tr>
                                 {% endfor %}
@@ -743,15 +917,79 @@
                     </form>
                 </div>
             </div>
+
+            <!-- Departments Summary Card -->
+            <div class="card mt-4" id="admin-departments-card">
+                <div class="card-header">
+                    <h3 class="h5 fw-bold mb-0">Departments</h3>
+                </div>
+                <div class="card-body">
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Department</th>
+                                    <th>Active Doctors</th>
+                                    <th>Waiting Today</th>
+                                    <th>Availability</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for dept in department_summary %}
+                                    <tr>
+                                        <td class="fw-semibold">{{ dept.name }}</td>
+                                        <td class="token-text">{{ dept.active_count }}</td>
+                                        <td class="token-text">{{ dept.waiting_today }}</td>
+                                        <td>
+                                            {% if dept.active_count == 0 %}
+                                                <span class="status-badge status-waiting">
+                                                    <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
+                                                    <span>No doctor available</span>
+                                                </span>
+                                            {% else %}
+                                                <span class="status-badge status-completed">
+                                                    <i class="fa-solid fa-check" aria-hidden="true"></i>
+                                                    <span>Covered</span>
+                                                </span>
+                                            {% endif %}
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
         </div>
 
         <!-- TAB 6: USERS -->
         <div class="tab-pane fade" id="tab-users" role="tabpanel" aria-labelledby="users-tab">
-            <div class="card">
+            <div class="card mb-4">
                 <div class="card-header">
                     <h2 class="h5 fw-bold mb-0">Users</h2>
                 </div>
                 <div class="card-body">
+                    <div class="row g-3 align-items-center mb-3">
+                        <div class="col-12 col-md-5">
+                            <label for="user-search" class="form-label visually-hidden">Search users</label>
+                            <input
+                                type="search"
+                                id="user-search"
+                                class="form-control"
+                                placeholder="Search users by name, email, or phone..."
+                            >
+                        </div>
+                        <div class="col-12 col-md-7">
+                            <div class="filter-chips" id="user-role-chips" role="group" aria-label="Filter users by role">
+                                <button type="button" class="filter-chip active" data-user-role="all">All</button>
+                                <button type="button" class="filter-chip" data-user-role="patient">Patient</button>
+                                <button type="button" class="filter-chip" data-user-role="doctor">Doctor</button>
+                                <button type="button" class="filter-chip" data-user-role="receptionist">Receptionist</button>
+                                <button type="button" class="filter-chip" data-user-role="admin">Admin</button>
+                            </div>
+                        </div>
+                    </div>
+
                     <div class="table-responsive">
                         <table class="table table-hover align-middle mb-0">
                             <thead class="table-light">
@@ -759,21 +997,155 @@
                                     <th>Name</th>
                                     <th>Email</th>
                                     <th>Role</th>
+                                    <th>Status</th>
+                                    <th>Actions</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {% for user in users %}
-                                    <tr>
-                                        <td class="fw-medium">{{ user.name }}</td>
+                                    <tr
+                                        data-user-row
+                                        data-name="{{ user.name | lower }}"
+                                        data-email="{{ user.email | lower }}"
+                                        data-phone="{{ user.phone | lower }}"
+                                        data-role="{{ user.role }}"
+                                    >
+                                        <td>
+                                            <div class="fw-medium">{{ user.name }}</div>
+                                            <div class="small text-muted">{{ user.phone or '—' }}</div>
+                                        </td>
                                         <td>{{ user.email }}</td>
                                         <td>
                                             <span class="role-pill text-capitalize">{{ user.role }}</span>
+                                        </td>
+                                        <td>
+                                            {% if user.is_active %}
+                                                <span class="status-badge status-completed">Active</span>
+                                            {% else %}
+                                                <span class="status-badge status-skipped">Disabled</span>
+                                            {% endif %}
+                                        </td>
+                                        <td>
+                                            <div class="d-flex flex-wrap gap-2">
+                                                <form
+                                                    method="POST"
+                                                    action="{{ url_for('admin_toggle_user_active', user_id=user.id) }}"
+                                                    {% if user.is_active %}data-confirm="Disable this user account?"{% endif %}
+                                                >
+                                                    <button
+                                                        type="submit"
+                                                        class="btn {% if user.is_active %}btn-outline-danger{% else %}btn-outline-primary{% endif %}"
+                                                        aria-label="{{ 'Disable' if user.is_active else 'Enable' }} {{ user.name }}"
+                                                    >
+                                                        {{ 'Disable' if user.is_active else 'Enable' }}
+                                                    </button>
+                                                </form>
+                                                <form
+                                                    method="POST"
+                                                    action="{{ url_for('admin_reset_user_password', user_id=user.id) }}"
+                                                    data-confirm="Reset password for {{ user.email }}?"
+                                                >
+                                                    <button
+                                                        type="submit"
+                                                        class="btn btn-outline-secondary"
+                                                        aria-label="Reset password for {{ user.name }}"
+                                                    >
+                                                        Reset Password
+                                                    </button>
+                                                </form>
+                                            </div>
                                         </td>
                                     </tr>
                                 {% endfor %}
                             </tbody>
                         </table>
                     </div>
+                </div>
+            </div>
+
+            <!-- Add Receptionist Card -->
+            <div class="card">
+                <div class="card-header">
+                    <h3 class="h5 fw-bold mb-0">Add Receptionist</h3>
+                </div>
+                <div class="card-body">
+                    <form method="POST" action="{{ url_for('admin_add_receptionist') }}" class="row g-3">
+                        <div class="col-12 col-md-3">
+                            <label for="rec-name" class="form-label fw-semibold">Name</label>
+                            <input type="text" class="form-control" id="rec-name" name="name" placeholder="Receptionist Name" required>
+                        </div>
+                        <div class="col-12 col-md-3">
+                            <label for="rec-email" class="form-label fw-semibold">Email</label>
+                            <input type="email" class="form-control" id="rec-email" name="email" placeholder="desk@hospital.com" required>
+                        </div>
+                        <div class="col-12 col-md-2">
+                            <label for="rec-phone" class="form-label fw-semibold">Phone</label>
+                            <input type="text" class="form-control" id="rec-phone" name="phone" placeholder="10 digits" pattern="\d{10}" required>
+                        </div>
+                        <div class="col-12 col-md-2">
+                            <label for="rec-password" class="form-label fw-semibold">Password</label>
+                            <input type="password" class="form-control" id="rec-password" name="password" minlength="6" placeholder="Min 6 chars" required>
+                        </div>
+                        <div class="col-12 col-md-2 d-flex align-items-end">
+                            <button type="submit" class="btn btn-primary w-100">Add Receptionist</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+
+        <!-- TAB 7: ACTIVITY -->
+        <div class="tab-pane fade" id="tab-activity" role="tabpanel" aria-labelledby="activity-tab">
+            <div class="card">
+                <div class="card-header d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2">
+                    <h2 class="h5 fw-bold mb-0">Activity Log (Last 100)</h2>
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <label for="activity-action-filter" class="visually-hidden">Filter by action</label>
+                        <select id="activity-action-filter" class="form-select" style="min-width: 200px;">
+                            <option value="all">All Actions</option>
+                            {% for act in activity_actions %}
+                                <option value="{{ act }}">{{ act }}</option>
+                            {% endfor %}
+                        </select>
+                        <a
+                            href="{{ url_for('admin_activity_csv') }}"
+                            class="btn btn-outline-primary"
+                            aria-label="Export activity log CSV"
+                        >
+                            <i class="fa-solid fa-download" aria-hidden="true"></i>
+                            <span>Export CSV</span>
+                        </a>
+                    </div>
+                </div>
+                <div class="card-body">
+                    {% if activity_logs %}
+                        <div class="table-responsive">
+                            <table class="table table-hover align-middle mb-0">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th>Time</th>
+                                        <th>Who</th>
+                                        <th>Role</th>
+                                        <th>Action</th>
+                                        <th>Details</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for entry in activity_logs %}
+                                        <tr data-activity-row data-action="{{ entry.action }}">
+                                            <td class="small text-muted text-nowrap">{{ entry.created_at.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+                                            <td class="fw-medium">{{ entry.user.name if entry.user else 'System' }}</td>
+                                            <td><span class="role-pill text-capitalize">{{ entry.role }}</span></td>
+                                            <td class="fw-semibold">{{ entry.action }}</td>
+                                            <td class="small">{{ entry.details }}</td>
+                                        </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    {% else %}
+                        <p class="text-muted mb-0">No activity recorded yet.</p>
+                    {% endif %}
                 </div>
             </div>
         </div>

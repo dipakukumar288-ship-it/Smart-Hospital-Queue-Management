@@ -3,10 +3,12 @@ Helper functions for Smart Hospital Queue Management System (HS07).
 Phase 5+: Token generation, wait estimate, status transitions, and admin stats.
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta
+from flask import has_request_context
+from flask_login import current_user
 from sqlalchemy.exc import IntegrityError
 
-from models.database import Appointment, Doctor, db
+from models.database import ActivityLog, Appointment, ConsultRequest, Doctor, db
 
 # Bootstrap badge colors for each appointment status
 STATUS_BADGES = {
@@ -211,6 +213,7 @@ def get_admin_stats(target_date):
         "per_doctor": per_doctor,
         "hourly": hourly,
         "status_breakdown": status_breakdown,
+        "alerts": get_admin_alerts(target_date),
     }
 
 
@@ -298,4 +301,195 @@ def get_live_doctors_stats(target_date):
             "doctors_on_break": doctors_on_break,
         },
         "doctors": doctor_cards,
+    }
+
+
+def log_activity(action, details=""):
+    """Insert an ActivityLog row cleanly (safe when no user or request context exists)."""
+    user_id = None
+    role = "system"
+    if has_request_context() and current_user and current_user.is_authenticated:
+        user_id = current_user.id
+        role = current_user.role
+
+    entry = ActivityLog(
+        user_id=user_id,
+        role=role,
+        action=action,
+        details=details or "",
+    )
+    db.session.add(entry)
+    db.session.commit()
+    return entry
+
+
+def get_admin_alerts(target_date):
+    """Compute live operational alert chips for Overview (no patient names)."""
+    now = datetime.now()
+    alerts = []
+
+    # 1. Pending requests waiting > 15 minutes
+    pending_reqs = ConsultRequest.query.filter_by(status="Pending").all()
+    old_pending = sum(
+        1
+        for r in pending_reqs
+        if r.created_at and (now - r.created_at).total_seconds() / 60.0 > 15
+    )
+    if old_pending > 0:
+        alerts.append(
+            {
+                "level": "warning",
+                "message": f"{old_pending} pending request(s) waiting over 15 min",
+            }
+        )
+
+    all_doctors = Doctor.query.order_by(Doctor.prefix.asc()).all()
+    active_doctors = [d for d in all_doctors if d.is_active]
+
+    waiting_rows = (
+        db.session.query(Appointment.doctor_id, db.func.count(Appointment.id))
+        .filter(Appointment.date == target_date, Appointment.status == "Waiting")
+        .group_by(Appointment.doctor_id)
+        .all()
+    )
+    waiting_map = {doc_id: cnt for doc_id, cnt in waiting_rows}
+
+    # 2. Active doctors with High load (9+ waiting), >20m break, or fully booked today
+    for doc in active_doctors:
+        w_cnt = waiting_map.get(doc.id, 0)
+        if w_cnt >= 9:
+            alerts.append(
+                {
+                    "level": "danger",
+                    "message": f"High load: {doc.user.name} ({w_cnt} waiting)",
+                }
+            )
+        if doc.is_paused and doc.paused_at and (now - doc.paused_at).total_seconds() / 60.0 > 20:
+            alerts.append(
+                {
+                    "level": "warning",
+                    "message": f"On break > 20 min: {doc.user.name}",
+                }
+            )
+        left = doctor_slots_left(doc, target_date)
+        if left is not None and left == 0:
+            alerts.append(
+                {
+                    "level": "danger",
+                    "message": f"Fully booked today: {doc.user.name}",
+                }
+            )
+
+    # 3. Departments with no active doctor (existing Doctor departments or today's Pending requests)
+    active_depts = {d.specialization for d in active_doctors}
+    monitored_depts = {d.specialization for d in all_doctors} | {
+        r.department
+        for r in pending_reqs
+        if r.department and r.department != "Any Department"
+    }
+    for dept in sorted(monitored_depts):
+        if dept not in active_depts:
+            alerts.append(
+                {
+                    "level": "warning",
+                    "message": f"No active doctor in {dept}",
+                }
+            )
+
+    return alerts
+
+
+def report_date_range(range_key, target_date):
+    """Normalize range_key ('today', '7d', '30d') and return (norm_key, start_date, end_date)."""
+    if range_key == "7d":
+        return "7d", target_date - timedelta(days=6), target_date
+    if range_key == "30d":
+        return "30d", target_date - timedelta(days=29), target_date
+    return "today", target_date, target_date
+
+
+def get_admin_report(range_key, target_date):
+    """Build counts-only aggregate report metrics for today, 7d, or 30d (no patient names)."""
+    norm_key, start_date, end_date = report_date_range(range_key, target_date)
+    appts = (
+        Appointment.query.filter(
+            Appointment.date >= start_date,
+            Appointment.date <= end_date,
+        )
+        .order_by(Appointment.date.asc(), Appointment.token_number.asc())
+        .all()
+    )
+
+    completed = 0
+    cancelled = 0
+    skipped = 0
+    wait_mins = []
+    consult_mins = []
+    hour_counts = {}
+    dept_counts = {}
+    doc_counts = {}
+    day_counts = {}
+
+    # Seed every day in the window so daily chart labels are contiguous
+    cur_day = start_date
+    while cur_day <= end_date:
+        day_counts[cur_day.isoformat()] = 0
+        cur_day += timedelta(days=1)
+
+    for appt in appts:
+        if appt.status == "Completed":
+            completed += 1
+        elif appt.status == "Cancelled":
+            cancelled += 1
+        elif appt.status == "Skipped":
+            skipped += 1
+
+        if appt.created_at is not None:
+            hour_counts[appt.created_at.hour] = hour_counts.get(appt.created_at.hour, 0) + 1
+            if appt.called_at is not None:
+                wait_mins.append(max(0.0, (appt.called_at - appt.created_at).total_seconds() / 60.0))
+
+        if appt.called_at is not None and appt.completed_at is not None and appt.completed_at >= appt.called_at:
+            consult_mins.append((appt.completed_at - appt.called_at).total_seconds() / 60.0)
+
+        dept_name = appt.department or (appt.doctor.specialization if appt.doctor else "General")
+        dept_counts[dept_name] = dept_counts.get(dept_name, 0) + 1
+
+        doc_name = appt.doctor.user.name if appt.doctor and appt.doctor.user else "Unknown"
+        doc_counts[doc_name] = doc_counts.get(doc_name, 0) + 1
+
+        day_key = appt.date.isoformat()
+        day_counts[day_key] = day_counts.get(day_key, 0) + 1
+
+    avg_wait = round(sum(wait_mins) / len(wait_mins), 1) if wait_mins else 0
+    avg_consult = round(sum(consult_mins) / len(consult_mins), 1) if consult_mins else 0
+
+    busiest_hour = None
+    if hour_counts:
+        peak_hr = max(hour_counts.items(), key=lambda item: (item[1], -item[0]))[0]
+        busiest_hour = f"{peak_hr:02d}:00"
+
+    return {
+        "range": norm_key,
+        "start_date": start_date.isoformat(),
+        "end_date": end_date.isoformat(),
+        "total_visits": len(appts),
+        "completed": completed,
+        "cancelled": cancelled,
+        "skipped": skipped,
+        "avg_wait_minutes": avg_wait,
+        "avg_consult_minutes": avg_consult,
+        "busiest_hour": busiest_hour,
+        "visits_per_department": [
+            {"department": k, "count": v}
+            for k, v in sorted(dept_counts.items(), key=lambda x: (-x[1], x[0]))
+        ],
+        "visits_per_doctor": [
+            {"doctor_name": k, "count": v}
+            for k, v in sorted(doc_counts.items(), key=lambda x: (-x[1], x[0]))
+        ],
+        "visits_per_day": [
+            {"date": d_str, "count": cnt}
+            for d_str, cnt in sorted(day_counts.items())
+        ],
     }
