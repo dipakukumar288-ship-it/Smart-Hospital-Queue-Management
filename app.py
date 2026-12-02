@@ -8,6 +8,7 @@ from functools import wraps
 import os
 import re
 import secrets
+import socket
 
 from flask import Flask, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import (
@@ -846,6 +847,21 @@ def internal_error(error):
     return render_template("500.html"), 500
 
 
+def get_local_ip():
+    """Find the machine's LAN IP so phones on the same WiFi can connect."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("8.8.8.8", 80))
+            return sock.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+
+
 # Start the Flask development server when running this file directly
 if __name__ == "__main__":
-    app.run(debug=True)
+    if os.environ.get("WERKZEUG_RUN_MAIN") != "true":
+        local_ip = get_local_ip()
+        print("Smart Hospital Queue Management System running at:")
+        print("  Local:   http://127.0.0.1:5000")
+        print(f"  Network: http://{local_ip}:5000")
+    app.run(host="0.0.0.0", port=5000, debug=True)

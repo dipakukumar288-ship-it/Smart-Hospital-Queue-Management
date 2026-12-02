@@ -51,4 +51,23 @@ A web-based hospital queue management system using digital tokens and live queue
    python app.py
    ```
 
-Once running, open your browser and visit `http://127.0.0.1:5000`.
+Once running, open your browser and visit `http://127.0.0.1:5000` (or use the local WiFi URL printed in the terminal from a mobile device on the same network).
+
+## Features
+
+- **Patient:** Self-registration, doctor discovery with specialization filter, online appointment booking with automatic sequential token generation (`A001`, `A002`, ...), wait-time estimation, and live 5-second queue polling with turn alerts.
+- **Doctor:** Role-protected dashboard showing today's queue, current patient details, and one-click workflow actions (`Call Next`, `Start Consultation`, `Complete`).
+- **Receptionist:** Multi-doctor queue overview for today, walk-in patient registration (reusing existing patients by phone), and queue actions (`Call Next`, `Skip`, `Cancel`).
+- **Admin:** Real-time summary KPI cards, interactive Chart.js analytics (`Patients per doctor`, `Hourly load`, `Status breakdown`), doctor onboarding and activate/deactivate controls, and user directory.
+
+## Demo
+
+See [DEMO.md](DEMO.md) for demo credentials, reset commands, and the 3-minute walkthrough script.
+
+## Future Scope
+
+- SMS alerts for upcoming turns and called tokens
+- AI wait-time prediction based on historical consultation duration
+- Multi-hospital support and branch management
+- Dedicated mobile app for patients and staff
+- Flask-SocketIO real-time updates replacing HTTP polling
