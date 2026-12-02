@@ -1,2 +1,328 @@
-/* Custom styles for Smart Hospital Queue Management System */
-/* Add custom CSS rules here as the project grows. */
+/* Smart Hospital Queue Management System (HS07) - UI Design System */
+
+:root {
+    --brand: #0B7A75;
+    --brand-dark: #085E5A;
+    --brand-soft: #E6F4F3;
+    --ink: #0F172A;
+    --muted: #64748B;
+    --bg: #F4F7F9;
+    --card: #FFFFFF;
+    --radius: 16px;
+    --radius-sm: 12px;
+    --shadow: 0 1px 2px rgba(15, 23, 42, .06), 0 8px 24px rgba(15, 23, 42, .06);
+
+    /* Bootstrap 5 theme variable overrides */
+    --bs-primary: #0B7A75;
+    --bs-primary-rgb: 11, 122, 117;
+    --bs-link-color: #0B7A75;
+    --bs-link-hover-color: #085E5A;
+}
+
+/* Typography & Base Surface */
+body {
+    font-family: 'Inter', sans-serif;
+    background-color: var(--bg);
+    color: var(--ink);
+}
+
+h1, h2, h3, h4, h5, h6,
+.navbar-brand {
+    font-family: 'Plus Jakarta Sans', sans-serif;
+    color: var(--ink);
+}
+
+.token-text {
+    font-family: 'JetBrains Mono', monospace;
+    font-variant-numeric: tabular-nums;
+}
+
+.text-muted {
+    color: var(--muted) !important;
+}
+
+/* Global Focus Ring for Keyboard Users */
+:focus-visible {
+    outline: 3px solid var(--brand);
+    outline-offset: 2px;
+}
+
+/* Bootstrap Primary & Link Overrides */
+a {
+    color: var(--brand);
+}
+
+a:hover {
+    color: var(--brand-dark);
+}
+
+.bg-primary {
+    background-color: var(--brand) !important;
+}
+
+.text-primary {
+    color: var(--brand) !important;
+}
+
+.btn {
+    min-height: 44px;
+    border-radius: var(--radius-sm);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    font-weight: 600;
+}
+
+.btn-sm {
+    min-height: 44px;
+    padding: 8px 16px;
+}
+
+.btn-primary {
+    background-color: var(--brand);
+    border-color: var(--brand);
+    color: #FFFFFF;
+}
+
+.btn-primary:hover,
+.btn-primary:focus,
+.btn-primary:active {
+    background-color: var(--brand-dark) !important;
+    border-color: var(--brand-dark) !important;
+    color: #FFFFFF !important;
+}
+
+.btn-outline-primary {
+    color: var(--brand);
+    border-color: var(--brand);
+}
+
+.btn-outline-primary:hover,
+.btn-outline-primary:focus,
+.btn-outline-primary:active {
+    background-color: var(--brand) !important;
+    border-color: var(--brand) !important;
+    color: #FFFFFF !important;
+}
+
+/* Cards */
+.card {
+    background-color: var(--card);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    border: none;
+}
+
+.card-header {
+    background-color: var(--card);
+    border-bottom: 1px solid #E2E8F0;
+    border-top-left-radius: var(--radius) !important;
+    border-top-right-radius: var(--radius) !important;
+    padding: 16px 24px;
+}
+
+.card-body {
+    padding: 24px;
+}
+
+/* Sticky White Navbar */
+.app-navbar {
+    background-color: var(--card);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, .06);
+    padding: 8px 0;
+}
+
+.app-navbar .brand-icon {
+    color: var(--brand);
+}
+
+.app-navbar .nav-link {
+    color: var(--ink);
+    font-weight: 500;
+    padding: 8px 12px;
+    border-radius: var(--radius-sm);
+}
+
+.app-navbar .nav-link:hover,
+.app-navbar .nav-link.active {
+    color: var(--brand);
+    background-color: var(--brand-soft);
+}
+
+.role-pill {
+    background-color: var(--brand-soft);
+    color: var(--brand-dark);
+    font-weight: 600;
+    padding: 4px 12px;
+    border-radius: 999px;
+    font-size: 0.75rem;
+}
+
+/* Status Badges */
+.status-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 12px;
+    border-radius: 999px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    line-height: 1.4;
+    white-space: nowrap;
+}
+
+.status-waiting {
+    background-color: #FEF3C7;
+    color: #92400E;
+}
+
+.status-called {
+    background-color: #DBEAFE;
+    color: #1E40AF;
+}
+
+.status-inconsultation {
+    background-color: #CFFAFE;
+    color: #155E75;
+}
+
+.status-completed {
+    background-color: #DCFCE7;
+    color: #166534;
+}
+
+.status-cancelled {
+    background-color: #F1F5F9;
+    color: #475569;
+}
+
+.status-skipped {
+    background-color: #FEE2E2;
+    color: #991B1B;
+}
+
+/* Flash Toasts */
+.toast-container-custom {
+    position: fixed;
+    top: 16px;
+    right: 16px;
+    z-index: 1080;
+    width: 360px;
+    max-width: calc(100vw - 32px);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.app-toast {
+    background-color: var(--card);
+    color: var(--ink);
+    border: none;
+    border-radius: var(--radius-sm);
+    box-shadow: var(--shadow);
+    border-left: 4px solid var(--brand);
+    padding: 12px 16px;
+}
+
+.app-toast.toast-success {
+    border-left-color: #16A34A;
+}
+
+.app-toast.toast-success .toast-icon {
+    color: #16A34A;
+}
+
+.app-toast.toast-danger {
+    border-left-color: #DC2626;
+}
+
+.app-toast.toast-danger .toast-icon {
+    color: #DC2626;
+}
+
+.app-toast.toast-warning {
+    border-left-color: #D97706;
+}
+
+.app-toast.toast-warning .toast-icon {
+    color: #D97706;
+}
+
+.app-toast.toast-info {
+    border-left-color: var(--brand);
+}
+
+.app-toast.toast-info .toast-icon {
+    color: var(--brand);
+}
+
+@media (max-width: 767.98px) {
+    .toast-container-custom {
+        left: 50%;
+        right: auto;
+        transform: translateX(-50%);
+    }
+}
+
+/* Mobile Patient Bottom Navigation */
+.patient-bottom-nav {
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    min-height: 56px;
+    background-color: var(--card);
+    border-top: 1px solid #E2E8F0;
+    box-shadow: 0 -2px 12px rgba(15, 23, 42, .06);
+    z-index: 1030;
+    display: flex;
+    align-items: center;
+    justify-content: space-around;
+    padding: 4px 8px;
+}
+
+.patient-bottom-nav a {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    text-decoration: none;
+    color: var(--muted);
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 4px 12px;
+    border-radius: var(--radius-sm);
+}
+
+.patient-bottom-nav a.active {
+    color: var(--brand);
+    background-color: var(--brand-soft);
+}
+
+@media (max-width: 767.98px) {
+    body.has-patient-bottom-nav {
+        padding-bottom: calc(56px + 16px);
+    }
+}
+
+/* Slim Footer */
+.app-footer {
+    background-color: var(--card);
+    border-top: 1px solid #E2E8F0;
+    padding: 12px 0;
+    color: var(--muted);
+}
+
+/* Respect Reduced Motion Preference */
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+}

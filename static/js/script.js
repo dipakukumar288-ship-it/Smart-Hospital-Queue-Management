@@ -21,6 +21,29 @@ function getBadgeClasses(status, extraClasses = "") {
     return `badge ${extraClasses} bg-${color}${textClass}`.trim();
 }
 
+// Map each appointment status to its pill class and Font Awesome icon
+const STATUS_BADGE_META = {
+    "Waiting": { cls: "status-waiting", icon: "fa-clock" },
+    "Called": { cls: "status-called", icon: "fa-bell" },
+    "In Consultation": { cls: "status-inconsultation", icon: "fa-stethoscope" },
+    "Completed": { cls: "status-completed", icon: "fa-check" },
+    "Cancelled": { cls: "status-cancelled", icon: "fa-xmark" },
+    "Skipped": { cls: "status-skipped", icon: "fa-forward" },
+};
+
+// Escape HTML characters before inserting text into an HTML string
+function escapeHTML(text) {
+    const div = document.createElement("div");
+    div.textContent = text;
+    return div.innerHTML;
+}
+
+// Return pill badge HTML with icon and status label for later UI updates
+function statusBadgeHTML(status) {
+    const meta = STATUS_BADGE_META[status] || { cls: "status-cancelled", icon: "fa-circle-info" };
+    return `<span class="status-badge ${meta.cls}"><i class="fa-solid ${meta.icon}" aria-hidden="true"></i><span>${escapeHTML(status)}</span></span>`;
+}
+
 // Format current local time as HH:MM:SS
 function formatTimeNow() {
     const now = new Date();
@@ -280,7 +303,71 @@ function initAdminDashboard() {
     setInterval(pollAdminStats, 10000);
 }
 
+// Initialize and auto-dismiss flashed Bootstrap toasts after 5 seconds
+function initFlashToasts() {
+    if (typeof bootstrap === "undefined" || !bootstrap.Toast) return;
+    document.querySelectorAll(".app-toast").forEach((toastEl) => {
+        const instance = bootstrap.Toast.getOrCreateInstance(toastEl, {
+            delay: 5000,
+            autohide: true,
+        });
+        instance.show();
+    });
+}
+
+// Ask for confirmation on any form or button with data-confirm="message"
+function initConfirmDialogs() {
+    document.addEventListener("click", (event) => {
+        const trigger = event.target.closest("button[data-confirm], input[type='submit'][data-confirm]");
+        if (!trigger) return;
+        const message = trigger.getAttribute("data-confirm");
+        if (message && !window.confirm(message)) {
+            event.preventDefault();
+        }
+    });
+
+    document.addEventListener("submit", (event) => {
+        const form = event.target;
+        const message = form.getAttribute("data-confirm");
+        if (message && !window.confirm(message)) {
+            event.preventDefault();
+        }
+    });
+}
+
+// Prevent accidental double submissions by disabling submit buttons and showing a spinner
+function initDoubleSubmitProtection() {
+    document.addEventListener("submit", (event) => {
+        if (event.defaultPrevented) return;
+        const form = event.target;
+        const submitButtons = form.querySelectorAll("button[type='submit'], button:not([type]), input[type='submit']");
+        submitButtons.forEach((btn) => {
+            if (btn.disabled) return;
+            if (!btn.dataset.originalHtml) {
+                btn.dataset.originalHtml = btn.innerHTML;
+            }
+            btn.disabled = true;
+            if (btn.tagName === "BUTTON") {
+                btn.innerHTML = `<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>${btn.textContent.trim()}`;
+            }
+        });
+    });
+
+    // Restore buttons if the browser restores the page from bfcache (Back/Forward)
+    window.addEventListener("pageshow", () => {
+        document.querySelectorAll("button[data-original-html], input[data-original-html]").forEach((btn) => {
+            btn.disabled = false;
+            if (btn.tagName === "BUTTON") {
+                btn.innerHTML = btn.dataset.originalHtml;
+            }
+        });
+    });
+}
+
 document.addEventListener("DOMContentLoaded", () => {
+    initFlashToasts();
+    initConfirmDialogs();
+    initDoubleSubmitProtection();
     initLiveQueuePage();
     initAppointmentTracker();
     initAdminDashboard();
