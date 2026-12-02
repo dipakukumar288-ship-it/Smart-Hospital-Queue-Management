@@ -51,6 +51,8 @@ class Doctor(db.Model):
     prefix = db.Column(db.String(5), nullable=False)
     # Inactive doctors are hidden from booking without deleting historical records
     is_active = db.Column(db.Boolean, nullable=False, default=True)
+    # Doctors can pause their queue for a short break
+    is_paused = db.Column(db.Boolean, nullable=False, default=False)
 
     # Link back to User so doctor.user.name works easily
     user = db.relationship("User", backref=db.backref("doctor_profile", uselist=False))

@@ -33,6 +33,15 @@
         </div>
     </div>
 
+    <!-- Doctor Break Banner (toggled by live polling) -->
+    <div
+        id="queue-paused-banner"
+        class="alert alert-warning mb-4 {% if not doctor.is_paused %}d-none{% endif %}"
+        role="status"
+    >
+        <i class="fa-solid fa-pause me-2" aria-hidden="true"></i>Doctor is on a short break
+    </div>
+
     <!-- Patient's Own Token, Position, and About Wait Cards -->
     <div class="row g-3 mb-4">
         <div class="col-12 col-md-4">

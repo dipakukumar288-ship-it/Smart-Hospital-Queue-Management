@@ -530,6 +530,7 @@ def api_queue(doctor_id):
             "specialization": doctor.specialization,
             "room_no": doctor.room_no,
             "date": appt_date.isoformat(),
+            "is_paused": doctor.is_paused,
             "now_serving": now_serving,
             "waiting_count": waiting_count,
             "queue": queue_items,
@@ -585,6 +586,10 @@ def call_next_patient(doctor_id):
     doctor = db.session.get(Doctor, doctor_id)
     if not doctor:
         flash("Doctor not found.", "danger")
+        return redirect_to_dashboard(current_user.role)
+
+    if doctor.is_paused:
+        flash(f"{doctor.user.name} is currently on a break. Resume before calling the next patient.", "danger")
         return redirect_to_dashboard(current_user.role)
 
     today = date.today()
@@ -656,6 +661,76 @@ def update_appointment_status(appointment_id):
     db.session.commit()
     flash(f"Token {appointment.token_number} updated to {new_status}.", "success")
     return redirect_to_dashboard(current_user.role)
+
+
+# Doctor-only: Toggle break (pause/resume) status for the logged-in doctor
+@app.route("/doctor/toggle-pause", methods=["POST"])
+@role_required("doctor")
+def toggle_doctor_pause():
+    doctor = current_user.doctor_profile
+    if not doctor:
+        flash("Doctor profile not found.", "danger")
+        return redirect(url_for("doctor_dashboard"))
+
+    doctor.is_paused = not doctor.is_paused
+    db.session.commit()
+
+    if doctor.is_paused:
+        flash("You are on a break", "warning")
+    else:
+        flash("You are back", "success")
+    return redirect(url_for("doctor_dashboard"))
+
+
+# Doctor-only: Consult a specific Waiting patient (in or out of order)
+@app.route("/queue/consult/<int:appointment_id>", methods=["POST"])
+@login_required
+def consult_patient(appointment_id):
+    if current_user.role != "doctor" or not current_user.doctor_profile:
+        flash("Access denied. Only the assigned doctor can consult a specific patient.", "danger")
+        return redirect_to_dashboard(current_user.role)
+
+    appointment = db.session.get(Appointment, appointment_id)
+    if not appointment:
+        flash("Appointment not found.", "danger")
+        return redirect(url_for("doctor_dashboard"))
+
+    doctor = current_user.doctor_profile
+    if appointment.doctor_id != doctor.id:
+        flash("Access denied. You can only consult your own patients.", "danger")
+        return redirect(url_for("doctor_dashboard"))
+
+    if doctor.is_paused:
+        flash("You are on a break. Resume before calling a patient.", "danger")
+        return redirect(url_for("doctor_dashboard"))
+
+    today = date.today()
+    if appointment.date != today:
+        flash("Only today's appointments can be consulted.", "danger")
+        return redirect(url_for("doctor_dashboard"))
+
+    active_appt = Appointment.query.filter(
+        Appointment.doctor_id == doctor.id,
+        Appointment.date == today,
+        Appointment.status.in_(("Called", "In Consultation")),
+    ).first()
+    if active_appt:
+        flash(
+            f"Cannot call {appointment.token_number}: {active_appt.token_number} is currently {active_appt.status}.",
+            "danger",
+        )
+        return redirect(url_for("doctor_dashboard"))
+
+    if appointment.status != "Waiting" or not can_change(appointment.status, "Called"):
+        flash(f"Only Waiting appointments can be called (current: {appointment.status}).", "danger")
+        return redirect(url_for("doctor_dashboard"))
+
+    appointment.status = "Called"
+    appointment.called_at = datetime.now()
+    db.session.commit()
+
+    flash(f"Calling {appointment.token_number}", "success")
+    return redirect(url_for("doctor_dashboard"))
 
 
 @app.route("/doctor")

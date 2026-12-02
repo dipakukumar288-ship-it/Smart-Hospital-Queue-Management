@@ -57,6 +57,7 @@ function initLiveQueuePage() {
 
     const apiUrl = container.dataset.apiUrl;
     const errorBanner = document.getElementById("queue-error");
+    const pausedBanner = document.getElementById("queue-paused-banner");
     const nowServingEl = document.getElementById("now-serving-token");
     const myTokenEl = document.getElementById("my-token");
     const myPositionEl = document.getElementById("my-position");
@@ -92,6 +93,11 @@ function initLiveQueuePage() {
 
             // Hide reconnecting banner once fetch succeeds
             errorBanner.classList.add("d-none");
+
+            // Toggle doctor break banner when doctor is paused
+            if (pausedBanner) {
+                pausedBanner.classList.toggle("d-none", !data.is_paused);
+            }
 
             // Update Now Serving banner with slide animation when token changes
             animateServingToken(data.now_serving || "No one yet");

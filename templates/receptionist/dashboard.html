@@ -89,7 +89,15 @@
                         <div class="small text-muted mb-2">
                             {{ doc.specialization }} &bull; Room {{ doc.room_no }}
                         </div>
-                        <span class="role-pill">{{ doc_waiting }} waiting</span>
+                        <div class="d-flex flex-wrap gap-2">
+                            <span class="role-pill">{{ doc_waiting }} waiting</span>
+                            {% if doc.is_paused %}
+                                <span class="status-badge status-waiting">
+                                    <i class="fa-solid fa-pause" aria-hidden="true"></i>
+                                    <span>On break</span>
+                                </span>
+                            {% endif %}
+                        </div>
                     </div>
                     <form method="POST" action="{{ url_for('call_next_patient', doctor_id=doc.id) }}">
                         <button type="submit" class="btn btn-primary btn-sm">Call Next</button>
