@@ -1,11 +1,12 @@
 """
 Smart Hospital Queue Management System (HS07)
-Phase 4 (Part 1): Queue control routes and doctor dashboard.
+Phase 4 (Part 2): Receptionist dashboard and walk-in registration.
 """
 
 from datetime import date
 from functools import wraps
 import os
+import secrets
 
 from flask import Flask, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import (
@@ -196,8 +197,8 @@ def logout():
 # Role-protected dashboard routes
 @app.context_processor
 def inject_status_badges():
-    """Make status badge color mappings available in all templates."""
-    return {"status_badges": STATUS_BADGES}
+    """Make status badge colors and transition helper available in templates."""
+    return {"status_badges": STATUS_BADGES, "can_change": can_change}
 
 
 @app.route("/patient")
@@ -544,7 +545,87 @@ def doctor_dashboard():
 @app.route("/reception")
 @role_required("receptionist")
 def receptionist_dashboard():
-    return render_template("receptionist/dashboard.html")
+    today = date.today()
+    doctors_list = Doctor.query.join(User).order_by(Doctor.prefix.asc()).all()
+    today_appts = (
+        Appointment.query.filter_by(date=today)
+        .order_by(Appointment.token_number.asc())
+        .all()
+    )
+
+    # Group today's appointments by doctor_id so each doctor section renders cleanly
+    appointments_by_doctor = {doc.id: [] for doc in doctors_list}
+    for appt in today_appts:
+        appointments_by_doctor.setdefault(appt.doctor_id, []).append(appt)
+
+    return render_template(
+        "receptionist/dashboard.html",
+        doctors=doctors_list,
+        appointments_by_doctor=appointments_by_doctor,
+        today_str=today.isoformat(),
+    )
+
+
+# Receptionist-only: Register a walk-in patient and issue a token for today
+@app.route("/reception/walk-in", methods=["POST"])
+@role_required("receptionist")
+def add_walkin():
+    name = request.form.get("name", "").strip()
+    phone = request.form.get("phone", "").strip()
+    doctor_id_raw = request.form.get("doctor_id", "").strip()
+
+    if not name or not phone or not doctor_id_raw:
+        flash("Please fill in patient name, phone, and doctor.", "danger")
+        return redirect(url_for("receptionist_dashboard"))
+
+    try:
+        doctor = db.session.get(Doctor, int(doctor_id_raw))
+    except ValueError:
+        doctor = None
+
+    if not doctor:
+        flash("Selected doctor not found.", "danger")
+        return redirect(url_for("receptionist_dashboard"))
+
+    # Reuse existing patient account by phone, or create a new walk-in patient user
+    patient = User.query.filter_by(phone=phone, role="patient").first()
+    if not patient:
+        patient = User(
+            name=name,
+            email=f"walkin_{phone}@hospital.local",
+            phone=phone,
+            role="patient",
+        )
+        patient.set_password(secrets.token_urlsafe(12))
+        db.session.add(patient)
+        db.session.flush()
+
+    today = date.today()
+
+    # Block if this patient already has an active booking with this doctor today
+    active_booking = Appointment.query.filter(
+        Appointment.patient_id == patient.id,
+        Appointment.doctor_id == doctor.id,
+        Appointment.date == today,
+        Appointment.status.in_(ACTIVE_QUEUE_STATUSES),
+    ).first()
+    if active_booking:
+        flash("This patient already has an active booking with that doctor today.", "danger")
+        return redirect(url_for("receptionist_dashboard"))
+
+    token = generate_token(doctor, today)
+    appt = Appointment(
+        patient_id=patient.id,
+        doctor_id=doctor.id,
+        date=today,
+        token_number=token,
+        status="Waiting",
+    )
+    db.session.add(appt)
+    db.session.commit()
+
+    flash(f"Walk-in added: {token}", "success")
+    return redirect(url_for("receptionist_dashboard"))
 
 
 @app.route("/admin")
