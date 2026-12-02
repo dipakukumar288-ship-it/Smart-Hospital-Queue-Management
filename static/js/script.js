@@ -171,7 +171,117 @@ function initAppointmentTracker() {
     timerId = setInterval(pollStatus, 5000);
 }
 
+// Initialize 10-second polling and Chart.js charts on /admin dashboard
+function initAdminDashboard() {
+    const appEl = document.getElementById("admin-dashboard-app");
+    if (!appEl || typeof Chart === "undefined") return;
+
+    const apiUrl = appEl.dataset.apiUrl;
+    const errorBanner = document.getElementById("admin-error");
+    const totalEl = document.getElementById("stat-total-today");
+    const completedEl = document.getElementById("stat-completed");
+    const waitingEl = document.getElementById("stat-waiting");
+    const avgWaitEl = document.getElementById("stat-avg-wait");
+    const cancelledEl = document.getElementById("stat-cancelled");
+    const skippedEl = document.getElementById("stat-skipped");
+
+    // Create the three Chart.js instances once and update them in place
+    const perDoctorChart = new Chart(document.getElementById("perDoctorChart"), {
+        type: "bar",
+        data: {
+            labels: [],
+            datasets: [{ label: "Patients", data: [], backgroundColor: "#0d6efd" }],
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: { y: { beginAtZero: true, ticks: { precision: 0 } } },
+        },
+    });
+
+    const hourlyLoadChart = new Chart(document.getElementById("hourlyLoadChart"), {
+        type: "line",
+        data: {
+            labels: [],
+            datasets: [
+                {
+                    label: "Appointments",
+                    data: [],
+                    borderColor: "#0d6efd",
+                    backgroundColor: "rgba(13, 110, 253, 0.15)",
+                    fill: true,
+                    tension: 0.3,
+                },
+            ],
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: { y: { beginAtZero: true, ticks: { precision: 0 } } },
+        },
+    });
+
+    const statusBreakdownChart = new Chart(document.getElementById("statusBreakdownChart"), {
+        type: "doughnut",
+        data: {
+            labels: [],
+            datasets: [
+                {
+                    data: [],
+                    backgroundColor: ["#ffc107", "#0d6efd", "#0dcaf0", "#198754", "#6c757d", "#dc3545"],
+                },
+            ],
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { position: "bottom" } },
+        },
+    });
+
+    async function pollAdminStats() {
+        try {
+            const response = await fetch(apiUrl, { headers: { Accept: "application/json" } });
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}`);
+            }
+            const data = await response.json();
+            errorBanner.classList.add("d-none");
+
+            // Update summary cards
+            totalEl.textContent = data.total_today;
+            completedEl.textContent = data.completed;
+            waitingEl.textContent = data.waiting;
+            avgWaitEl.textContent = data.avg_wait_minutes;
+            cancelledEl.textContent = data.cancelled;
+            skippedEl.textContent = data.skipped;
+
+            // Update existing chart data without recreating chart objects
+            perDoctorChart.data.labels = data.per_doctor.map((item) => item.name);
+            perDoctorChart.data.datasets[0].data = data.per_doctor.map((item) => item.count);
+            perDoctorChart.update();
+
+            hourlyLoadChart.data.labels = data.hourly.map((item) => `${String(item.hour).padStart(2, "0")}:00`);
+            hourlyLoadChart.data.datasets[0].data = data.hourly.map((item) => item.count);
+            hourlyLoadChart.update();
+
+            const statusLabels = Object.keys(data.status_breakdown);
+            statusBreakdownChart.data.labels = statusLabels;
+            statusBreakdownChart.data.datasets[0].data = statusLabels.map((k) => data.status_breakdown[k]);
+            statusBreakdownChart.update();
+        } catch (err) {
+            errorBanner.textContent = "Reconnecting...";
+            errorBanner.classList.remove("d-none");
+        }
+    }
+
+    // Fetch on load, then every 10 seconds
+    pollAdminStats();
+    setInterval(pollAdminStats, 10000);
+}
+
 document.addEventListener("DOMContentLoaded", () => {
     initLiveQueuePage();
     initAppointmentTracker();
+    initAdminDashboard();
 });

@@ -640,7 +640,17 @@ def add_walkin():
 @app.route("/admin")
 @role_required("admin")
 def admin_dashboard():
-    return render_template("admin/dashboard.html")
+    today = date.today()
+    stats = get_admin_stats(today)
+    doctors_list = Doctor.query.join(User).order_by(Doctor.prefix.asc()).all()
+    users_list = User.query.order_by(User.id.asc()).all()
+    return render_template(
+        "admin/dashboard.html",
+        stats=stats,
+        doctors=doctors_list,
+        users=users_list,
+        today_str=today.isoformat(),
+    )
 
 
 # API: Today's hospital queue statistics (admin only)
