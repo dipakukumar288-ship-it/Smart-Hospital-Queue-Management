@@ -1,9 +1,9 @@
 """
 Helper functions for Smart Hospital Queue Management System (HS07).
-Phase 2: Token generation, estimated wait calculation, and status badges.
+Phase 5: Token generation, wait estimate, status transitions, and admin stats.
 """
 
-from models.database import Appointment
+from models.database import Appointment, Doctor
 
 # Bootstrap badge colors for each appointment status
 STATUS_BADGES = {
@@ -66,3 +66,55 @@ def estimate_wait(appointment):
 
     estimated_minutes = patients_ahead * appointment.doctor.avg_consult_minutes
     return patients_ahead, estimated_minutes
+
+
+def get_admin_stats(target_date):
+    """
+    Compute queue and doctor statistics for a given date.
+
+    Returns a dictionary with summary counts, average wait time (in minutes),
+    per-doctor counts, hourly counts (0-23), and status breakdown.
+    """
+    appts = Appointment.query.filter_by(date=target_date).all()
+
+    status_breakdown = {status: 0 for status in STATUS_BADGES}
+    wait_durations = []
+    doctor_counts = {}
+    hour_counts = {hour: 0 for hour in range(24)}
+
+    for appt in appts:
+        status_breakdown[appt.status] = status_breakdown.get(appt.status, 0) + 1
+        doctor_counts[appt.doctor_id] = doctor_counts.get(appt.doctor_id, 0) + 1
+
+        if appt.created_at is not None:
+            hour_counts[appt.created_at.hour] += 1
+
+        if appt.called_at is not None and appt.created_at is not None:
+            diff_minutes = (appt.called_at - appt.created_at).total_seconds() / 60.0
+            wait_durations.append(max(0.0, diff_minutes))
+
+    avg_wait_minutes = (
+        round(sum(wait_durations) / len(wait_durations), 1)
+        if wait_durations
+        else 0
+    )
+
+    doctors = Doctor.query.order_by(Doctor.prefix.asc()).all()
+    per_doctor = [
+        {"name": doc.user.name, "count": doctor_counts.get(doc.id, 0)}
+        for doc in doctors
+    ]
+
+    hourly = [{"hour": hour, "count": hour_counts[hour]} for hour in range(24)]
+
+    return {
+        "total_today": len(appts),
+        "completed": status_breakdown["Completed"],
+        "cancelled": status_breakdown["Cancelled"],
+        "skipped": status_breakdown["Skipped"],
+        "waiting": status_breakdown["Waiting"],
+        "avg_wait_minutes": avg_wait_minutes,
+        "per_doctor": per_doctor,
+        "hourly": hourly,
+        "status_breakdown": status_breakdown,
+    }

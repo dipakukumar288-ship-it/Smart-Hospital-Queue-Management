@@ -49,7 +49,7 @@
                 <label for="walkin-doctor" class="form-label">Doctor</label>
                 <select class="form-select" id="walkin-doctor" name="doctor_id" required>
                     <option value="">Choose doctor...</option>
-                    {% for doc in doctors %}
+                    {% for doc in active_doctors %}
                         <option value="{{ doc.id }}">
                             {{ doc.user.name }} ({{ doc.specialization }})
                         </option>

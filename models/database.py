@@ -49,6 +49,8 @@ class Doctor(db.Model):
     avg_consult_minutes = db.Column(db.Integer, nullable=False, default=10)
     # Single-letter prefix (e.g., "A") used to generate queue tokens in Phase 2
     prefix = db.Column(db.String(5), nullable=False)
+    # Inactive doctors are hidden from booking without deleting historical records
+    is_active = db.Column(db.Boolean, nullable=False, default=True)
 
     # Link back to User so doctor.user.name works easily
     user = db.relationship("User", backref=db.backref("doctor_profile", uselist=False))
@@ -71,6 +73,8 @@ class Appointment(db.Model):
     # Waiting, Called, In Consultation, Completed, Cancelled, Skipped
     status = db.Column(db.String(30), nullable=False, default="Waiting")
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    called_at = db.Column(db.DateTime, nullable=True)
+    completed_at = db.Column(db.DateTime, nullable=True)
 
     # Relationships to access appointment.patient and appointment.doctor directly
     patient = db.relationship("User", foreign_keys=[patient_id], backref="appointments")

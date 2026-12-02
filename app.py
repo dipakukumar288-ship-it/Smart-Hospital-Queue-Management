@@ -1,9 +1,9 @@
 """
 Smart Hospital Queue Management System (HS07)
-Phase 4 (Part 2): Receptionist dashboard and walk-in registration.
+Phase 5 (Part 1): Admin stats API and doctor management routes.
 """
 
-from datetime import date
+from datetime import date, datetime
 from functools import wraps
 import os
 import secrets
@@ -24,6 +24,7 @@ from utils import (
     can_change,
     estimate_wait,
     generate_token,
+    get_admin_stats,
 )
 
 # Create the Flask application instance
@@ -218,16 +219,17 @@ def patient_dashboard():
 def doctors():
     selected_spec = request.args.get("specialization", "").strip()
 
-    # Get sorted list of unique specializations for the dropdown
+    # Get sorted list of unique specializations from active doctors
     specializations = [
         row[0]
         for row in db.session.query(Doctor.specialization)
+        .filter(Doctor.is_active.is_(True))
         .distinct()
         .order_by(Doctor.specialization)
         .all()
     ]
 
-    query = Doctor.query.join(User)
+    query = Doctor.query.join(User).filter(Doctor.is_active.is_(True))
     if selected_spec and selected_spec != "All":
         query = query.filter(Doctor.specialization == selected_spec)
 
@@ -245,8 +247,8 @@ def doctors():
 @role_required("patient")
 def book_appointment(doctor_id):
     doctor = db.session.get(Doctor, doctor_id)
-    if not doctor:
-        flash("Doctor not found.", "danger")
+    if not doctor or not doctor.is_active:
+        flash("Doctor not found or currently inactive.", "danger")
         return redirect(url_for("doctors"))
 
     today = date.today()
@@ -478,6 +480,7 @@ def call_next_patient(doctor_id):
         return redirect_to_dashboard(current_user.role)
 
     next_appt.status = "Called"
+    next_appt.called_at = datetime.now()
     db.session.commit()
     flash(f"Called token {next_appt.token_number} ({next_appt.patient.name}).", "success")
     return redirect_to_dashboard(current_user.role)
@@ -509,6 +512,10 @@ def update_appointment_status(appointment_id):
         return redirect_to_dashboard(current_user.role)
 
     appointment.status = new_status
+    if new_status == "Called":
+        appointment.called_at = datetime.now()
+    elif new_status == "Completed":
+        appointment.completed_at = datetime.now()
     db.session.commit()
     flash(f"Token {appointment.token_number} updated to {new_status}.", "success")
     return redirect_to_dashboard(current_user.role)
@@ -547,6 +554,7 @@ def doctor_dashboard():
 def receptionist_dashboard():
     today = date.today()
     doctors_list = Doctor.query.join(User).order_by(Doctor.prefix.asc()).all()
+    active_doctors = [doc for doc in doctors_list if doc.is_active]
     today_appts = (
         Appointment.query.filter_by(date=today)
         .order_by(Appointment.token_number.asc())
@@ -561,6 +569,7 @@ def receptionist_dashboard():
     return render_template(
         "receptionist/dashboard.html",
         doctors=doctors_list,
+        active_doctors=active_doctors,
         appointments_by_doctor=appointments_by_doctor,
         today_str=today.isoformat(),
     )
@@ -583,8 +592,8 @@ def add_walkin():
     except ValueError:
         doctor = None
 
-    if not doctor:
-        flash("Selected doctor not found.", "danger")
+    if not doctor or not doctor.is_active:
+        flash("Selected doctor is unavailable.", "danger")
         return redirect(url_for("receptionist_dashboard"))
 
     # Reuse existing patient account by phone, or create a new walk-in patient user
@@ -632,6 +641,119 @@ def add_walkin():
 @role_required("admin")
 def admin_dashboard():
     return render_template("admin/dashboard.html")
+
+
+# API: Today's hospital queue statistics (admin only)
+@app.route("/api/admin/stats")
+@login_required
+def api_admin_stats():
+    if current_user.role != "admin":
+        return jsonify({"error": "Access denied."}), 403
+    return jsonify(get_admin_stats(date.today()))
+
+
+# Admin-only: Add a new doctor account and profile
+@app.route("/admin/doctors/add", methods=["POST"])
+@role_required("admin")
+def admin_add_doctor():
+    name = request.form.get("name", "").strip()
+    email = request.form.get("email", "").strip().lower()
+    password = request.form.get("password", "")
+    specialization = request.form.get("specialization", "").strip()
+    room_no = request.form.get("room_no", "").strip()
+    prefix = request.form.get("prefix", "").strip().upper()
+    avg_minutes_raw = request.form.get("avg_consult_minutes", "10").strip()
+
+    if not name or not email or not password or not specialization or not room_no or not prefix:
+        flash("Please fill in all required doctor fields.", "danger")
+        return redirect(url_for("admin_dashboard"))
+
+    # Prefix must be a single uppercase ASCII letter (A-Z)
+    if len(prefix) != 1 or not prefix.isascii() or not prefix.isalpha():
+        flash("Doctor prefix must be a single letter (e.g. F).", "danger")
+        return redirect(url_for("admin_dashboard"))
+
+    try:
+        avg_consult_minutes = int(avg_minutes_raw)
+        if avg_consult_minutes <= 0:
+            raise ValueError
+    except ValueError:
+        flash("Average consultation minutes must be a positive number.", "danger")
+        return redirect(url_for("admin_dashboard"))
+
+    if User.query.filter_by(email=email).first():
+        flash("A user with this email already exists.", "danger")
+        return redirect(url_for("admin_dashboard"))
+
+    if Doctor.query.filter_by(prefix=prefix).first():
+        flash(f"Prefix '{prefix}' is already assigned to another doctor.", "danger")
+        return redirect(url_for("admin_dashboard"))
+
+    doc_user = User(
+        name=name,
+        email=email,
+        phone=request.form.get("phone", "").strip() or "0000000000",
+        role="doctor",
+    )
+    doc_user.set_password(password)
+    db.session.add(doc_user)
+    db.session.flush()
+
+    doc_profile = Doctor(
+        user_id=doc_user.id,
+        specialization=specialization,
+        room_no=room_no,
+        avg_consult_minutes=avg_consult_minutes,
+        prefix=prefix,
+        is_active=True,
+    )
+    db.session.add(doc_profile)
+    db.session.commit()
+
+    flash(f"Doctor {name} (prefix {prefix}) added successfully.", "success")
+    return redirect(url_for("admin_dashboard"))
+
+
+# Admin-only: Deactivate a doctor (only if no active appointments today)
+@app.route("/admin/doctors/<int:doctor_id>/deactivate", methods=["POST"])
+@role_required("admin")
+def admin_deactivate_doctor(doctor_id):
+    doctor = db.session.get(Doctor, doctor_id)
+    if not doctor:
+        flash("Doctor not found.", "danger")
+        return redirect(url_for("admin_dashboard"))
+
+    has_active = Appointment.query.filter(
+        Appointment.doctor_id == doctor.id,
+        Appointment.date == date.today(),
+        Appointment.status.in_(ACTIVE_QUEUE_STATUSES),
+    ).first()
+    if has_active:
+        flash(
+            f"Cannot deactivate {doctor.user.name}: active appointments exist for today.",
+            "danger",
+        )
+        return redirect(url_for("admin_dashboard"))
+
+    doctor.is_active = False
+    db.session.commit()
+    flash(f"{doctor.user.name} has been deactivated.", "info")
+    return redirect(url_for("admin_dashboard"))
+
+
+# Admin-only: Reactivate a doctor
+@app.route("/admin/doctors/<int:doctor_id>/activate", methods=["POST"])
+@role_required("admin")
+def admin_activate_doctor(doctor_id):
+    doctor = db.session.get(Doctor, doctor_id)
+    if not doctor:
+        flash("Doctor not found.", "danger")
+        return redirect(url_for("admin_dashboard"))
+
+    doctor.is_active = True
+    db.session.commit()
+    flash(f"{doctor.user.name} has been activated.", "success")
+    return redirect(url_for("admin_dashboard"))
 
 
 # Start the Flask development server when running this file directly
