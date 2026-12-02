@@ -1,11 +1,12 @@
 """
 Smart Hospital Queue Management System (HS07)
-Phase 5 (Part 1): Admin stats API and doctor management routes.
+Phase 6 (Part A): Input validation, error pages, and access audit.
 """
 
 from datetime import date, datetime
 from functools import wraps
 import os
+import re
 import secrets
 
 from flask import Flask, flash, jsonify, redirect, render_template, request, url_for
@@ -110,10 +111,30 @@ with app.app_context():
     db.create_all()
 
 
+# Simple email regex for server-side format validation
+EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def is_valid_email(email):
+    """Return True if email matches a standard user@domain.tld format."""
+    return bool(EMAIL_REGEX.match(email))
+
+
+def is_valid_phone(phone):
+    """Return True if phone consists of exactly 10 ASCII digits."""
+    return phone.isascii() and phone.isdigit() and len(phone) == 10
+
+
 # Home page route
 @app.route("/")
 def index():
     return render_template("index.html")
+
+
+# Avoid noisy 404 requests from browsers asking for /favicon.ico
+@app.route("/favicon.ico")
+def favicon():
+    return "", 204
 
 
 # Registration route (new users always register as patients)
@@ -127,12 +148,27 @@ def register():
         name = request.form.get("name", "").strip()
         email = request.form.get("email", "").strip().lower()
         phone = request.form.get("phone", "").strip()
-        password = request.form.get("password", "")
-        confirm_password = request.form.get("confirm_password", "")
+        password = request.form.get("password", "").strip()
+        confirm_password = request.form.get("confirm_password", "").strip()
 
         # Validate that no required field is empty
         if not name or not email or not phone or not password or not confirm_password:
             flash("Please fill in all fields.", "danger")
+            return render_template("register.html")
+
+        # Validate email format
+        if not is_valid_email(email):
+            flash("Please enter a valid email address.", "danger")
+            return render_template("register.html")
+
+        # Validate phone is exactly 10 digits
+        if not is_valid_phone(phone):
+            flash("Phone number must be exactly 10 digits.", "danger")
+            return render_template("register.html")
+
+        # Validate minimum password length
+        if len(password) < 6:
+            flash("Password must be at least 6 characters long.", "danger")
             return render_template("register.html")
 
         # Validate that password and confirm password match
@@ -587,6 +623,10 @@ def add_walkin():
         flash("Please fill in patient name, phone, and doctor.", "danger")
         return redirect(url_for("receptionist_dashboard"))
 
+    if not is_valid_phone(phone):
+        flash("Phone number must be exactly 10 digits.", "danger")
+        return redirect(url_for("receptionist_dashboard"))
+
     try:
         doctor = db.session.get(Doctor, int(doctor_id_raw))
     except ValueError:
@@ -668,27 +708,35 @@ def api_admin_stats():
 def admin_add_doctor():
     name = request.form.get("name", "").strip()
     email = request.form.get("email", "").strip().lower()
-    password = request.form.get("password", "")
+    password = request.form.get("password", "").strip()
     specialization = request.form.get("specialization", "").strip()
     room_no = request.form.get("room_no", "").strip()
-    prefix = request.form.get("prefix", "").strip().upper()
-    avg_minutes_raw = request.form.get("avg_consult_minutes", "10").strip()
+    prefix = request.form.get("prefix", "").strip()
+    avg_minutes_raw = request.form.get("avg_consult_minutes", "").strip()
 
-    if not name or not email or not password or not specialization or not room_no or not prefix:
+    if not name or not email or not password or not specialization or not room_no or not prefix or not avg_minutes_raw:
         flash("Please fill in all required doctor fields.", "danger")
         return redirect(url_for("admin_dashboard"))
 
+    if not is_valid_email(email):
+        flash("Please enter a valid email address for the doctor.", "danger")
+        return redirect(url_for("admin_dashboard"))
+
+    if len(password) < 6:
+        flash("Doctor password must be at least 6 characters long.", "danger")
+        return redirect(url_for("admin_dashboard"))
+
     # Prefix must be a single uppercase ASCII letter (A-Z)
-    if len(prefix) != 1 or not prefix.isascii() or not prefix.isalpha():
-        flash("Doctor prefix must be a single letter (e.g. F).", "danger")
+    if len(prefix) != 1 or not prefix.isascii() or not prefix.isalpha() or not prefix.isupper():
+        flash("Doctor prefix must be one uppercase letter (A-Z).", "danger")
         return redirect(url_for("admin_dashboard"))
 
     try:
         avg_consult_minutes = int(avg_minutes_raw)
-        if avg_consult_minutes <= 0:
+        if avg_consult_minutes < 1 or avg_consult_minutes > 60:
             raise ValueError
     except ValueError:
-        flash("Average consultation minutes must be a positive number.", "danger")
+        flash("Average consultation minutes must be between 1 and 60.", "danger")
         return redirect(url_for("admin_dashboard"))
 
     if User.query.filter_by(email=email).first():
@@ -764,6 +812,38 @@ def admin_activate_doctor(doctor_id):
     db.session.commit()
     flash(f"{doctor.user.name} has been activated.", "success")
     return redirect(url_for("admin_dashboard"))
+
+
+# Prevent browser caching on authenticated pages so Back after logout shows no data
+@app.after_request
+def add_no_cache_headers(response):
+    if current_user.is_authenticated:
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+    return response
+
+
+# Custom error handlers (never expose raw tracebacks)
+@app.errorhandler(403)
+def forbidden_error(error):
+    if request.path.startswith("/api/"):
+        return jsonify({"error": "Access denied."}), 403
+    return render_template("403.html"), 403
+
+
+@app.errorhandler(404)
+def not_found_error(error):
+    if request.path.startswith("/api/"):
+        return jsonify({"error": "Not found."}), 404
+    return render_template("404.html"), 404
+
+
+@app.errorhandler(500)
+def internal_error(error):
+    db.session.rollback()
+    if request.path.startswith("/api/"):
+        return jsonify({"error": "Internal server error."}), 500
+    return render_template("500.html"), 500
 
 
 # Start the Flask development server when running this file directly
