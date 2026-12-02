@@ -75,6 +75,8 @@ class Appointment(db.Model):
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
     called_at = db.Column(db.DateTime, nullable=True)
     completed_at = db.Column(db.DateTime, nullable=True)
+    department = db.Column(db.String(100), nullable=True)
+    symptoms = db.Column(db.Text, nullable=True)
 
     # Relationships to access appointment.patient and appointment.doctor directly
     patient = db.relationship("User", foreign_keys=[patient_id], backref="appointments")
@@ -82,3 +84,25 @@ class Appointment(db.Model):
 
     def __repr__(self):
         return f"<Appointment {self.token_number} ({self.status})>"
+
+
+class ConsultRequest(db.Model):
+    """Stores patient requests for a department doctor assignment."""
+
+    __tablename__ = "consult_request"
+
+    id = db.Column(db.Integer, primary_key=True)
+    patient_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
+    department = db.Column(db.String(100), nullable=False)
+    symptoms = db.Column(db.Text, nullable=False)
+    # Allowed statuses: "Pending", "Assigned", "Rejected"
+    status = db.Column(db.String(20), nullable=False, default="Pending")
+    appointment_id = db.Column(db.Integer, db.ForeignKey("appointment.id"), nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+
+    # Relationships to patient and assigned appointment
+    patient = db.relationship("User", foreign_keys=[patient_id], backref="consult_requests")
+    appointment = db.relationship("Appointment", foreign_keys=[appointment_id], backref="consult_requests")
+
+    def __repr__(self):
+        return f"<ConsultRequest {self.department} ({self.status})>"

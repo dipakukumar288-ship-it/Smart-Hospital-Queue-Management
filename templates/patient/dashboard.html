@@ -11,6 +11,11 @@
     'Cancelled': ('status-cancelled', 'fa-xmark'),
     'Skipped': ('status-skipped', 'fa-forward')
 } %}
+{% set req_badge_meta = {
+    'Pending': ('status-waiting', 'fa-clock'),
+    'Assigned': ('status-completed', 'fa-check'),
+    'Rejected': ('status-skipped', 'fa-xmark')
+} %}
 
 <!-- Greeting Header -->
 <div class="card mb-4">
@@ -22,10 +27,16 @@
                 <span class="ms-2 small">Manage your tokens and track live waiting times.</span>
             </p>
         </div>
-        <a href="{{ url_for('doctors') }}" class="btn btn-primary">
-            <i class="fa-solid fa-calendar-plus"></i>
-            <span>Book New Appointment</span>
-        </a>
+        <div class="d-flex flex-wrap gap-2">
+            <a href="{{ url_for('opd') }}" class="btn btn-outline-primary">
+                <i class="fa-solid fa-stethoscope"></i>
+                <span>Browse OPD</span>
+            </a>
+            <a href="{{ url_for('doctors') }}" class="btn btn-primary">
+                <i class="fa-solid fa-calendar-plus"></i>
+                <span>Book New Appointment</span>
+            </a>
+        </div>
     </div>
 </div>
 
@@ -74,6 +85,96 @@
         </div>
     </div>
 {% endif %}
+
+<!-- Request a Doctor & My Requests -->
+<div class="row g-4 mb-4">
+    <div class="col-12 col-lg-5">
+        <div id="request-doctor-card" class="card h-100">
+            <div class="card-header">
+                <h2 class="h5 fw-bold mb-0">Not sure which doctor? Request one</h2>
+            </div>
+            <div class="card-body">
+                <form method="POST" action="{{ url_for('request_doctor') }}">
+                    <div class="mb-3">
+                        <label for="req-department" class="form-label fw-semibold">Department</label>
+                        <select class="form-select" id="req-department" name="department" required>
+                            <option value="">Choose department...</option>
+                            {% for dept in departments %}
+                                <option value="{{ dept }}">{{ dept }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="mb-3">
+                        <label for="req-symptoms" class="form-label fw-semibold">Symptoms / Reason for Visit</label>
+                        <textarea
+                            class="form-control"
+                            id="req-symptoms"
+                            name="symptoms"
+                            rows="3"
+                            minlength="10"
+                            maxlength="300"
+                            placeholder="Describe your symptoms (10 to 300 characters)"
+                            required
+                        ></textarea>
+                    </div>
+                    <button type="submit" class="btn btn-primary w-100">
+                        <i class="fa-solid fa-paper-plane" aria-hidden="true"></i>
+                        <span>Send Request</span>
+                    </button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-12 col-lg-7">
+        <div class="card h-100">
+            <div class="card-header">
+                <h2 class="h5 fw-bold mb-0">My Requests</h2>
+            </div>
+            <div class="card-body">
+                {% if consult_requests %}
+                    <div class="d-flex flex-column gap-3">
+                        {% for req in consult_requests %}
+                            {% set r_cls, r_icon = req_badge_meta.get(req.status, ('status-cancelled', 'fa-circle-info')) %}
+                            <div class="p-3 rounded-3 border bg-white">
+                                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                                    <span class="fw-bold">{{ req.department }}</span>
+                                    <span class="status-badge {{ r_cls }}">
+                                        <i class="fa-solid {{ r_icon }}" aria-hidden="true"></i>
+                                        <span>{{ req.status }}</span>
+                                    </span>
+                                </div>
+                                <p class="small text-muted mb-2">
+                                    {{ req.symptoms[:80] }}{% if req.symptoms | length > 80 %}...{% endif %}
+                                </p>
+                                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 small text-muted">
+                                    <span>{{ req.created_at.strftime('%Y-%m-%d %H:%M') }}</span>
+                                    {% if req.status == 'Assigned' and req.appointment %}
+                                        <div class="d-flex flex-wrap align-items-center gap-2">
+                                            <span class="token-text fw-bold text-primary">{{ req.appointment.token_number }}</span>
+                                            <span>{{ req.appointment.doctor.user.name }} (Room {{ req.appointment.doctor.room_no }})</span>
+                                            <a
+                                                href="{{ url_for('appointment_detail', appointment_id=req.appointment_id) }}"
+                                                class="btn btn-outline-primary btn-sm"
+                                            >
+                                                View token
+                                            </a>
+                                        </div>
+                                    {% endif %}
+                                </div>
+                            </div>
+                        {% endfor %}
+                    </div>
+                {% else %}
+                    <div class="text-center text-muted py-4">
+                        <i class="fa-solid fa-envelope-open-text fs-3 mb-2 d-block" aria-hidden="true"></i>
+                        No doctor requests yet. Use the form beside this card if you would like the hospital to assign a doctor.
+                    </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
 
 <!-- My Appointments -->
 <div class="card">

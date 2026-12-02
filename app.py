@@ -19,7 +19,7 @@ from flask_login import (
     logout_user,
 )
 
-from models.database import Appointment, Doctor, User, db
+from models.database import Appointment, ConsultRequest, Doctor, User, db
 from utils import (
     ACTIVE_QUEUE_STATUSES,
     STATUS_BADGES,
@@ -239,6 +239,18 @@ def inject_status_badges():
     return {"status_badges": STATUS_BADGES, "can_change": can_change}
 
 
+def get_active_departments():
+    """Return sorted unique specializations from currently active doctors."""
+    return [
+        row[0]
+        for row in db.session.query(Doctor.specialization)
+        .filter(Doctor.is_active.is_(True))
+        .distinct()
+        .order_by(Doctor.specialization)
+        .all()
+    ]
+
+
 @app.route("/patient")
 @role_required("patient")
 def patient_dashboard():
@@ -247,7 +259,94 @@ def patient_dashboard():
         .order_by(Appointment.date.desc(), Appointment.id.desc())
         .all()
     )
-    return render_template("patient/dashboard.html", appointments=appointments)
+    consult_requests = (
+        ConsultRequest.query.filter_by(patient_id=current_user.id)
+        .order_by(ConsultRequest.created_at.desc(), ConsultRequest.id.desc())
+        .all()
+    )
+    return render_template(
+        "patient/dashboard.html",
+        appointments=appointments,
+        departments=get_active_departments(),
+        consult_requests=consult_requests,
+    )
+
+
+# Patient-only: OPD directory grouped by active specialization (department)
+@app.route("/opd")
+@role_required("patient")
+def opd():
+    selected_dept = request.args.get("department", "").strip()
+    departments = get_active_departments()
+
+    query = Doctor.query.join(User).filter(Doctor.is_active.is_(True))
+    if selected_dept and selected_dept != "All":
+        query = query.filter(Doctor.specialization == selected_dept)
+
+    doctors_list = query.order_by(Doctor.specialization.asc(), Doctor.prefix.asc()).all()
+
+    # Group matching active doctors by department (specialization)
+    doctors_by_dept = {}
+    for doc in doctors_list:
+        doctors_by_dept.setdefault(doc.specialization, []).append(doc)
+
+    # Count today's Waiting appointments per doctor
+    today = date.today()
+    waiting_rows = (
+        db.session.query(Appointment.doctor_id, db.func.count(Appointment.id))
+        .filter(Appointment.date == today, Appointment.status == "Waiting")
+        .group_by(Appointment.doctor_id)
+        .all()
+    )
+    waiting_counts = {doc_id: count for doc_id, count in waiting_rows}
+
+    return render_template(
+        "opd.html",
+        departments=departments,
+        selected_dept=selected_dept,
+        doctors_by_dept=doctors_by_dept,
+        waiting_counts=waiting_counts,
+        has_is_paused=hasattr(Doctor, "is_paused"),
+    )
+
+
+# Patient-only: Submit a department doctor-assignment request
+@app.route("/request-doctor", methods=["POST"])
+@role_required("patient")
+def request_doctor():
+    department = request.form.get("department", "").strip()
+    symptoms = request.form.get("symptoms", "").strip()
+
+    active_departments = get_active_departments()
+    if not department or department not in active_departments:
+        flash("Please select a valid active department.", "danger")
+        return redirect(url_for("patient_dashboard"))
+
+    if len(symptoms) < 10 or len(symptoms) > 300:
+        flash("Please describe your symptoms in 10 to 300 characters.", "danger")
+        return redirect(url_for("patient_dashboard"))
+
+    # Block a second Pending request by the same patient in the same department
+    existing_pending = ConsultRequest.query.filter_by(
+        patient_id=current_user.id,
+        department=department,
+        status="Pending",
+    ).first()
+    if existing_pending:
+        flash(f"You already have a pending doctor request for {department}.", "danger")
+        return redirect(url_for("patient_dashboard"))
+
+    new_req = ConsultRequest(
+        patient_id=current_user.id,
+        department=department,
+        symptoms=symptoms,
+        status="Pending",
+    )
+    db.session.add(new_req)
+    db.session.commit()
+
+    flash("Request sent. The hospital will assign you a doctor.", "success")
+    return redirect(url_for("patient_dashboard"))
 
 
 # Patient-only: Browse doctors with optional specialization filter
@@ -257,14 +356,7 @@ def doctors():
     selected_spec = request.args.get("specialization", "").strip()
 
     # Get sorted list of unique specializations from active doctors
-    specializations = [
-        row[0]
-        for row in db.session.query(Doctor.specialization)
-        .filter(Doctor.is_active.is_(True))
-        .distinct()
-        .order_by(Doctor.specialization)
-        .all()
-    ]
+    specializations = get_active_departments()
 
     query = Doctor.query.join(User).filter(Doctor.is_active.is_(True))
     if selected_spec and selected_spec != "All":
@@ -293,6 +385,12 @@ def book_appointment(doctor_id):
 
     if request.method == "POST":
         date_str = request.form.get("date", "").strip()
+        symptoms = request.form.get("symptoms", "").strip()
+
+        if len(symptoms) > 300:
+            flash("Symptoms must be 300 characters or fewer.", "danger")
+            return render_template("book.html", doctor=doctor, today_str=today_str)
+
         try:
             appt_date = date.fromisoformat(date_str)
         except ValueError:
@@ -323,6 +421,8 @@ def book_appointment(doctor_id):
             date=appt_date,
             token_number=token,
             status="Waiting",
+            department=doctor.specialization,
+            symptoms=symptoms or None,
         )
         db.session.add(appointment)
         db.session.commit()

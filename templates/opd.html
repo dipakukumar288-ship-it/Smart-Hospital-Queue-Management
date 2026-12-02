@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+
+{% block title %}OPD Directory - Smart Hospital{% endblock %}
+
+{% block content %}
+{% set avatar_colors = {
+    'Cardiology': '#DC2626',
+    'Pediatrics': '#2563EB',
+    'Orthopedics': '#0B7A75',
+    'Dermatology': '#9333EA',
+    'General Medicine': '#D97706'
+} %}
+
+<div class="mb-4">
+    <h1 class="h3 fw-bold mb-1">OPD Directory</h1>
+    <p class="text-muted mb-3">Browse active doctors by department, check today's waiting count, and book or view live queues.</p>
+
+    <!-- Department Chip Filter -->
+    <div class="filter-chips" role="navigation" aria-label="Filter by department">
+        <a
+            href="{{ url_for('opd') }}"
+            class="filter-chip {% if not selected_dept or selected_dept == 'All' %}active{% endif %}"
+        >
+            All
+        </a>
+        {% for dept in departments %}
+            <a
+                href="{{ url_for('opd', department=dept) }}"
+                class="filter-chip {% if selected_dept == dept %}active{% endif %}"
+            >
+                {{ dept }}
+            </a>
+        {% endfor %}
+    </div>
+</div>
+
+{% if doctors_by_dept %}
+    {% for dept, dept_doctors in doctors_by_dept.items() %}
+        <section class="mb-4">
+            <div class="d-flex align-items-center justify-content-between mb-3">
+                <h2 class="h5 fw-bold mb-0">{{ dept }}</h2>
+                <span class="role-pill">{{ dept_doctors | length }} active</span>
+            </div>
+
+            <div class="row g-4">
+                {% for doc in dept_doctors %}
+                    {% set clean_name = doc.user.name.replace('Dr. ', '').replace('Dr.', '').strip() %}
+                    {% set parts = clean_name.split() %}
+                    {% set initials = (parts[0][0] ~ (parts[1][0] if parts|length > 1 else ''))|upper %}
+                    {% set avatar_bg = avatar_colors.get(doc.specialization, '#0B7A75') %}
+                    {% set wait_count = waiting_counts.get(doc.id, 0) %}
+
+                    <div class="col-12 col-md-6 col-lg-4">
+                        <div class="card h-100">
+                            <div class="card-body d-flex flex-column">
+                                <div class="d-flex align-items-center gap-3 mb-3">
+                                    <div class="doctor-avatar" style="background-color: {{ avatar_bg }};">
+                                        {{ initials }}
+                                    </div>
+                                    <div>
+                                        <h3 class="h5 fw-bold mb-1">{{ doc.user.name }}</h3>
+                                        <span class="role-pill">{{ doc.specialization }}</span>
+                                    </div>
+                                </div>
+
+                                {% if has_is_paused %}
+                                    <div class="mb-3">
+                                        {% if doc.is_paused %}
+                                            <span class="status-badge status-waiting">
+                                                <i class="fa-solid fa-pause" aria-hidden="true"></i>
+                                                <span>On break</span>
+                                            </span>
+                                        {% else %}
+                                            <span class="status-badge status-completed">
+                                                <i class="fa-solid fa-check" aria-hidden="true"></i>
+                                                <span>Available</span>
+                                            </span>
+                                        {% endif %}
+                                    </div>
+                                {% endif %}
+
+                                <ul class="list-unstyled text-muted small mb-4">
+                                    <li class="mb-2">
+                                        <i class="fa-solid fa-door-open me-2" aria-hidden="true"></i>Room <strong>{{ doc.room_no }}</strong>
+                                    </li>
+                                    <li class="mb-2">
+                                        <i class="fa-solid fa-clock me-2" aria-hidden="true"></i>~{{ doc.avg_consult_minutes }} min per patient
+                                    </li>
+                                    <li>
+                                        <i class="fa-solid fa-users me-2" aria-hidden="true"></i><strong class="token-text">{{ wait_count }}</strong> waiting today
+                                    </li>
+                                </ul>
+
+                                <div class="d-flex gap-2 mt-auto">
+                                    <a href="{{ url_for('book_appointment', doctor_id=doc.id) }}" class="btn btn-primary flex-grow-1">
+                                        <i class="fa-solid fa-ticket" aria-hidden="true"></i>
+                                        <span>Book</span>
+                                    </a>
+                                    <a href="{{ url_for('live_queue', doctor_id=doc.id) }}" class="btn btn-outline-primary flex-grow-1">
+                                        <i class="fa-solid fa-tv" aria-hidden="true"></i>
+                                        <span>Live queue</span>
+                                    </a>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                {% endfor %}
+            </div>
+        </section>
+    {% endfor %}
+{% else %}
+    <div class="card">
+        <div class="card-body text-center py-4">
+            <div class="fs-1 text-primary mb-3">
+                <i class="fa-solid fa-user-doctor" aria-hidden="true"></i>
+            </div>
+            <h2 class="h5 fw-bold mb-2">No active doctors available</h2>
+            <p class="text-muted mb-4">
+                No active doctors match this department right now. Send a request and our staff will assign a doctor for you.
+            </p>
+            <a href="{{ url_for('patient_dashboard') }}#request-doctor-card" class="btn btn-primary">
+                <i class="fa-solid fa-paper-plane" aria-hidden="true"></i>
+                <span>Request a doctor</span>
+            </a>
+        </div>
+    </div>
+{% endif %}
+{% endblock %}
