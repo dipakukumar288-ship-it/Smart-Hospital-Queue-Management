@@ -3,7 +3,7 @@ Smart Hospital Queue Management System (HS07)
 Phase 6 (Part A): Input validation, error pages, and access audit.
 """
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from functools import wraps
 import os
 import re
@@ -577,11 +577,43 @@ def doctor_dashboard():
             None,
         )
 
+    seen_count = sum(1 for appt in appointments if appt.status == "Completed")
+    in_room_count = sum(1 for appt in appointments if appt.status in ("Called", "In Consultation"))
+    waiting_appts = [appt for appt in appointments if appt.status == "Waiting"]
+    waiting_count = len(waiting_appts)
+    skipped_appts = [appt for appt in appointments if appt.status == "Skipped"]
+    cancelled_count = sum(1 for appt in appointments if appt.status == "Cancelled")
+
+    total_count = len(appointments)
+    progress_pct = round((seen_count / total_count) * 100) if total_count > 0 else 0
+    next_up = waiting_appts[0] if waiting_appts else None
+
+    remaining_count = in_room_count + waiting_count
+    if doctor and remaining_count > 0:
+        finish_dt = datetime.now() + timedelta(minutes=remaining_count * doctor.avg_consult_minutes)
+        estimated_finish = finish_dt.strftime("%I:%M %p").lstrip("0")
+    else:
+        estimated_finish = None
+
+    queue_summary = {
+        "seen": seen_count,
+        "in_room": in_room_count,
+        "waiting": waiting_count,
+        "skipped": len(skipped_appts),
+        "cancelled": cancelled_count,
+        "total": total_count,
+        "progress_pct": progress_pct,
+        "estimated_finish": estimated_finish,
+    }
+
     return render_template(
         "doctor/dashboard.html",
         doctor=doctor,
         appointments=appointments,
         current_patient=current_patient,
+        queue_summary=queue_summary,
+        next_up=next_up,
+        skipped_appts=skipped_appts,
         today_str=today.isoformat(),
     )
 

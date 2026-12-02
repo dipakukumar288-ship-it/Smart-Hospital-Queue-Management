@@ -29,7 +29,43 @@
     </div>
 </div>
 
-<!-- Main Doctor Console: Current Patient (Left) & Up Next (Right) -->
+<!-- Queue Progress Summary -->
+<div class="card mb-4">
+    <div class="card-body">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+            <div class="small fw-semibold">
+                Seen <span class="token-text">{{ queue_summary.seen }}</span>
+                <span class="text-muted mx-1">|</span>
+                In room <span class="token-text">{{ queue_summary.in_room }}</span>
+                <span class="text-muted mx-1">|</span>
+                Waiting <span class="token-text">{{ queue_summary.waiting }}</span>
+                <span class="text-muted mx-1">|</span>
+                Skipped <span class="token-text">{{ queue_summary.skipped }}</span>
+                <span class="text-muted mx-1">|</span>
+                Cancelled <span class="token-text">{{ queue_summary.cancelled }}</span>
+            </div>
+            <div class="small text-muted">
+                {% if queue_summary.estimated_finish %}
+                    Estimated finish: <strong>about {{ queue_summary.estimated_finish }}</strong>
+                {% else %}
+                    Estimated finish: <strong>all active patients done</strong>
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="progress mb-2" style="height: 12px; border-radius: 999px;" role="progressbar" aria-label="Queue progress" aria-valuenow="{{ queue_summary.progress_pct }}" aria-valuemin="0" aria-valuemax="100">
+            <div class="progress-bar bg-primary" style="width: {{ queue_summary.progress_pct }}%;"></div>
+        </div>
+
+        <div class="small text-muted">
+            <span class="token-text fw-semibold">{{ queue_summary.seen }}</span> of
+            <span class="token-text fw-semibold">{{ queue_summary.total }}</span> done
+            ({{ queue_summary.progress_pct }}%)
+        </div>
+    </div>
+</div>
+
+<!-- Main Doctor Console: Current Patient (Left) & Up Next / Skipped (Right) -->
 <div class="row g-4 mb-4">
     <div class="col-12 col-lg-7">
         <div class="card h-100">
@@ -62,6 +98,15 @@
                     </div>
 
                     <div>
+                        <p class="small text-muted mb-2">
+                            Next up:
+                            {% if next_up %}
+                                <span class="token-text fw-bold text-primary">{{ next_up.token_number }}</span>
+                                ({{ next_up.patient.name }})
+                            {% else %}
+                                <span>None waiting</span>
+                            {% endif %}
+                        </p>
                         {% if current_patient.status == 'Called' %}
                             <form
                                 id="doctor-primary-form"
@@ -101,6 +146,15 @@
 
                     {% if doctor %}
                         <div>
+                            <p class="small text-muted text-center mb-2">
+                                Next up:
+                                {% if next_up %}
+                                    <span class="token-text fw-bold text-primary">{{ next_up.token_number }}</span>
+                                    ({{ next_up.patient.name }})
+                                {% else %}
+                                    <span>None waiting</span>
+                                {% endif %}
+                            </p>
                             <form
                                 id="doctor-primary-form"
                                 method="POST"
@@ -121,9 +175,9 @@
         </div>
     </div>
 
-    <!-- Up Next Queue Panel -->
-    <div class="col-12 col-lg-5">
-        <div class="card h-100">
+    <!-- Up Next & Skipped Queue Panel -->
+    <div class="col-12 col-lg-5 d-flex flex-column gap-4">
+        <div class="card flex-grow-1">
             <div class="card-header d-flex justify-content-between align-items-center">
                 <h2 class="h5 fw-bold mb-0">Up next</h2>
                 <span class="role-pill">{{ waiting_appts | length }} waiting</span>
@@ -149,6 +203,31 @@
                         <i class="fa-solid fa-mug-hot fs-3 mb-2 d-block" aria-hidden="true"></i>
                         No patients waiting
                     </div>
+                {% endif %}
+            </div>
+        </div>
+
+        <!-- Skipped (can return) -->
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h2 class="h6 fw-bold mb-0">Skipped (can return)</h2>
+                <span class="status-badge status-skipped">
+                    <i class="fa-solid fa-forward" aria-hidden="true"></i>
+                    <span>{{ skipped_appts | length }}</span>
+                </span>
+            </div>
+            <div class="card-body">
+                {% if skipped_appts %}
+                    <div class="d-flex flex-wrap gap-2">
+                        {% for appt in skipped_appts %}
+                            <span class="status-badge status-skipped">
+                                <span class="token-text fw-bold">{{ appt.token_number }}</span>
+                                <span>{{ appt.patient.name }}</span>
+                            </span>
+                        {% endfor %}
+                    </div>
+                {% else %}
+                    <p class="text-muted small mb-0">No skipped tokens today.</p>
                 {% endif %}
             </div>
         </div>
