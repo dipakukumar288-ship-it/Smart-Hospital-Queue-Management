@@ -54,6 +54,9 @@
                                     <a href="{{ url_for('appointment_detail', appointment_id=appt.id) }}" class="btn btn-sm btn-outline-primary">
                                         View
                                     </a>
+                                    <a href="{{ url_for('live_queue', doctor_id=appt.doctor_id, date=appt.date.strftime('%Y-%m-%d')) }}" class="btn btn-sm btn-primary ms-1">
+                                        Live Queue
+                                    </a>
                                 </td>
                             </tr>
                         {% endfor %}

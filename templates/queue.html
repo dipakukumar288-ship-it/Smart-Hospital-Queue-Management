@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+
+{% block title %}Live Queue - {{ doctor.user.name }}{% endblock %}
+
+{% block content %}
+<div
+    id="live-queue-app"
+    data-api-url="{{ url_for('api_queue', doctor_id=doctor.id, date=today_str) }}"
+>
+    <!-- Header -->
+    <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3">
+        <div>
+            <h1 class="h3 mb-1">Live Queue &mdash; {{ doctor.user.name }}</h1>
+            <p class="text-muted mb-0">
+                {{ doctor.specialization }} | Room {{ doctor.room_no }} | Date: {{ today_str }}
+            </p>
+        </div>
+        <a href="{{ url_for('patient_dashboard') }}" class="btn btn-outline-primary btn-sm">
+            Back to Dashboard
+        </a>
+    </div>
+
+    <!-- Reconnecting Banner (shown quietly on network/fetch errors) -->
+    <div id="queue-error" class="alert alert-warning d-none" role="alert">
+        Reconnecting...
+    </div>
+
+    <!-- Large Now Serving Banner -->
+    <div class="card bg-primary text-white text-center shadow-sm mb-4">
+        <div class="card-body py-4">
+            <p class="text-uppercase small mb-1 opacity-75">Now Serving</p>
+            <div id="now-serving-token" class="display-3 fw-bold">No one yet</div>
+        </div>
+    </div>
+
+    <!-- Patient's Own Token, Position, and Estimated Wait Cards -->
+    <div class="row g-3 mb-4">
+        <div class="col-md-4">
+            <div class="card text-center shadow-sm h-100">
+                <div class="card-body">
+                    <p class="text-muted small text-uppercase mb-1">My Token</p>
+                    <div id="my-token" class="h3 fw-bold text-primary mb-0">--</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="card text-center shadow-sm h-100">
+                <div class="card-body">
+                    <p class="text-muted small text-uppercase mb-1">My Position</p>
+                    <div id="my-position" class="h3 fw-bold mb-0">--</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="card text-center shadow-sm h-100">
+                <div class="card-body">
+                    <p class="text-muted small text-uppercase mb-1">Estimated Wait</p>
+                    <div id="my-wait" class="h3 fw-bold mb-0">--</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Today's Queue List -->
+    <div class="card shadow-sm">
+        <div class="card-header bg-white d-flex justify-content-between align-items-center">
+            <h2 class="h5 mb-0">
+                Today's Queue
+                <span class="badge bg-secondary ms-2" id="waiting-count">0 waiting</span>
+            </h2>
+            <small id="last-updated" class="text-muted">Last updated: --:--:--</small>
+        </div>
+        <ul id="queue-list" class="list-group list-group-flush">
+            <li class="list-group-item text-muted text-center py-3">
+                Loading queue...
+            </li>
+        </ul>
+    </div>
+</div>
+{% endblock %}

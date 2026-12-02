@@ -1,13 +1,13 @@
 """
 Smart Hospital Queue Management System (HS07)
-Phase 2: Patient booking flow with automatic token generation.
+Phase 3: Live queue tracking and JSON polling APIs for patients.
 """
 
 from datetime import date
 from functools import wraps
 import os
 
-from flask import Flask, flash, redirect, render_template, request, url_for
+from flask import Flask, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import (
     LoginManager,
     current_user,
@@ -17,7 +17,7 @@ from flask_login import (
 )
 
 from models.database import Appointment, Doctor, User, db
-from utils import STATUS_BADGES, estimate_wait, generate_token
+from utils import ACTIVE_QUEUE_STATUSES, STATUS_BADGES, estimate_wait, generate_token
 
 # Create the Flask application instance
 app = Flask(__name__)
@@ -51,6 +51,29 @@ ROLE_DASHBOARDS = {
 def load_user(user_id):
     """Tell Flask-Login how to load a user from the session user ID."""
     return db.session.get(User, int(user_id))
+
+
+@login_manager.unauthorized_handler
+def handle_unauthorized():
+    """Return 401 JSON for /api/* routes, or redirect browser pages to login."""
+    if request.path.startswith("/api/"):
+        return jsonify({"error": "Authentication required."}), 401
+    flash("Please log in to access this page.", "warning")
+    return redirect(url_for("login"))
+
+
+def get_now_serving_token(doctor_id, appt_date):
+    """Return the token of the earliest In Consultation or Called appointment, else None."""
+    current_appt = (
+        Appointment.query.filter(
+            Appointment.doctor_id == doctor_id,
+            Appointment.date == appt_date,
+            Appointment.status.in_(("In Consultation", "Called")),
+        )
+        .order_by(Appointment.token_number.asc())
+        .first()
+    )
+    return current_appt.token_number if current_appt else None
 
 
 def redirect_to_dashboard(role):
@@ -274,11 +297,125 @@ def appointment_detail(appointment_id):
         return redirect(url_for("patient_dashboard"))
 
     patients_ahead, estimated_wait = estimate_wait(appointment)
+    now_serving = get_now_serving_token(appointment.doctor_id, appointment.date)
     return render_template(
         "appointment_detail.html",
         appointment=appointment,
         patients_ahead=patients_ahead,
         estimated_wait=estimated_wait,
+        now_serving=now_serving,
+    )
+
+
+# Patient-only: Live queue tracking page for a doctor
+@app.route("/queue/<int:doctor_id>")
+@role_required("patient")
+def live_queue(doctor_id):
+    doctor = db.session.get(Doctor, doctor_id)
+    if not doctor:
+        flash("Doctor not found.", "danger")
+        return redirect(url_for("doctors"))
+
+    date_str = request.args.get("date", "").strip()
+    try:
+        appt_date = date.fromisoformat(date_str) if date_str else date.today()
+    except ValueError:
+        appt_date = date.today()
+
+    return render_template(
+        "queue.html",
+        doctor=doctor,
+        today_str=appt_date.isoformat(),
+    )
+
+
+# API: Live queue JSON for a doctor on a given date (default today)
+@app.route("/api/queue/<int:doctor_id>")
+@login_required
+def api_queue(doctor_id):
+    doctor = db.session.get(Doctor, doctor_id)
+    if not doctor:
+        return jsonify({"error": "Doctor not found."}), 404
+
+    date_str = request.args.get("date", "").strip()
+    try:
+        appt_date = date.fromisoformat(date_str) if date_str else date.today()
+    except ValueError:
+        return jsonify({"error": "Invalid date format. Use YYYY-MM-DD."}), 400
+
+    appointments = (
+        Appointment.query.filter_by(doctor_id=doctor.id, date=appt_date)
+        .order_by(Appointment.token_number.asc())
+        .all()
+    )
+
+    now_serving = get_now_serving_token(doctor.id, appt_date)
+    waiting_count = sum(1 for appt in appointments if appt.status == "Waiting")
+
+    # Build queue list using tokens and statuses only (never expose other patients' names/emails)
+    queue_items = [
+        {
+            "token": appt.token_number,
+            "status": appt.status,
+            "is_mine": appt.patient_id == current_user.id,
+        }
+        for appt in appointments
+    ]
+
+    # Add position and estimated wait only for logged-in patients with an active appointment
+    my_position = None
+    my_wait_minutes = None
+    if current_user.role == "patient":
+        my_appt = next(
+            (
+                appt
+                for appt in appointments
+                if appt.patient_id == current_user.id and appt.status in ACTIVE_QUEUE_STATUSES
+            ),
+            None,
+        )
+        if my_appt:
+            patients_ahead, my_wait_minutes = estimate_wait(my_appt)
+            my_position = patients_ahead + 1
+
+    return jsonify(
+        {
+            "doctor_name": doctor.user.name,
+            "specialization": doctor.specialization,
+            "room_no": doctor.room_no,
+            "date": appt_date.isoformat(),
+            "now_serving": now_serving,
+            "waiting_count": waiting_count,
+            "queue": queue_items,
+            "my_position": my_position,
+            "my_wait_minutes": my_wait_minutes,
+        }
+    )
+
+
+# API: Status JSON for one appointment (owner patient only, else 403)
+@app.route("/api/appointment/<int:appointment_id>/status")
+@login_required
+def api_appointment_status(appointment_id):
+    appointment = db.session.get(Appointment, appointment_id)
+    if (
+        current_user.role != "patient"
+        or not appointment
+        or appointment.patient_id != current_user.id
+    ):
+        return jsonify({"error": "Access denied."}), 403
+
+    patients_ahead, estimated_minutes = estimate_wait(appointment)
+    now_serving = get_now_serving_token(appointment.doctor_id, appointment.date)
+
+    return jsonify(
+        {
+            "token": appointment.token_number,
+            "status": appointment.status,
+            "patients_ahead": patients_ahead,
+            "estimated_minutes": estimated_minutes,
+            "now_serving": now_serving,
+        }
     )
 
 
