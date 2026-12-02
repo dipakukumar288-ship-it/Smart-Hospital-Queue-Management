@@ -634,3 +634,89 @@ a:hover {
     transform: scale(1.4);
 }
 
+/* ============================================================
+   UI PART 3: Doctor, Receptionist, and Admin Consoles
+   ============================================================ */
+
+/* Doctor Console */
+.doctor-current-token {
+    font-size: 64px;
+    line-height: 1;
+    color: var(--brand);
+}
+
+.doctor-action-btn {
+    min-height: 48px;
+    padding: 12px 24px;
+    font-size: 1.05rem;
+}
+
+.consult-timer-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background-color: #CFFAFE;
+    color: #155E75;
+    border-radius: 999px;
+    padding: 4px 12px;
+    font-size: 0.9rem;
+    font-weight: 600;
+}
+
+/* Receptionist Icon Buttons */
+.btn-icon {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 8px;
+}
+
+/* Admin KPI Icon Circles & Nav Pills */
+.kpi-icon-circle {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.kpi-teal {
+    background-color: var(--brand-soft);
+    color: var(--brand);
+}
+
+.kpi-green {
+    background-color: #DCFCE7;
+    color: #166534;
+}
+
+.kpi-amber {
+    background-color: #FEF3C7;
+    color: #92400E;
+}
+
+.kpi-cyan {
+    background-color: #CFFAFE;
+    color: #155E75;
+}
+
+.admin-pills .nav-link {
+    color: var(--ink);
+    background-color: var(--card);
+    border-radius: var(--radius-sm);
+    font-weight: 600;
+    min-height: 44px;
+    padding: 8px 16px;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, .06);
+}
+
+.admin-pills .nav-link.active {
+    background-color: var(--brand);
+    color: #FFFFFF;
+}
+
+

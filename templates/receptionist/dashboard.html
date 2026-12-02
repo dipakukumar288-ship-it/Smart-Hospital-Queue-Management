@@ -3,28 +3,38 @@
 {% block title %}Receptionist Dashboard - Smart Hospital{% endblock %}
 
 {% block content %}
+{% set badge_meta = {
+    'Waiting': ('status-waiting', 'fa-clock'),
+    'Called': ('status-called', 'fa-bell'),
+    'In Consultation': ('status-inconsultation', 'fa-stethoscope'),
+    'Completed': ('status-completed', 'fa-check'),
+    'Cancelled': ('status-cancelled', 'fa-xmark'),
+    'Skipped': ('status-skipped', 'fa-forward')
+} %}
+
 <!-- Welcome Header -->
-<div class="card shadow-sm mb-4">
+<div class="card mb-4">
     <div class="card-body d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2">
         <div>
-            <h1 class="h3 mb-2">Welcome, {{ current_user.name }}</h1>
+            <h1 class="h3 fw-bold mb-2">Welcome, {{ current_user.name }}</h1>
             <p class="text-muted mb-0">
-                Role: <span class="badge bg-primary text-capitalize">{{ current_user.role }}</span>
+                <span class="role-pill text-capitalize">{{ current_user.role }}</span>
+                <span class="ms-2 small">Manage walk-ins and live OPD queues across all doctors.</span>
             </p>
         </div>
-        <span class="text-muted small">Date: {{ today_str }}</span>
+        <span class="text-muted small">{{ today_str }}</span>
     </div>
 </div>
 
-<!-- Walk-In Registration Form -->
-<div class="card shadow-sm mb-4">
-    <div class="card-header bg-white">
-        <h2 class="h5 mb-0">Add Walk-In Patient</h2>
+<!-- Walk-In Registration Bar -->
+<div class="card mb-4">
+    <div class="card-header">
+        <h2 class="h5 fw-bold mb-0">Add Walk-In Patient</h2>
     </div>
     <div class="card-body">
         <form method="POST" action="{{ url_for('add_walkin') }}" class="row g-3 align-items-end">
-            <div class="col-md-4">
-                <label for="walkin-name" class="form-label">Patient Name</label>
+            <div class="col-12 col-md-4">
+                <label for="walkin-name" class="form-label fw-semibold">Patient Name</label>
                 <input
                     type="text"
                     class="form-control"
@@ -34,19 +44,19 @@
                     required
                 >
             </div>
-            <div class="col-md-3">
-                <label for="walkin-phone" class="form-label">Phone Number</label>
+            <div class="col-12 col-md-3">
+                <label for="walkin-phone" class="form-label fw-semibold">Phone Number</label>
                 <input
                     type="tel"
                     class="form-control"
                     id="walkin-phone"
                     name="phone"
-                    placeholder="e.g. 9876543210"
+                    placeholder="10-digit phone"
                     required
                 >
             </div>
-            <div class="col-md-3">
-                <label for="walkin-doctor" class="form-label">Doctor</label>
+            <div class="col-12 col-md-3">
+                <label for="walkin-doctor" class="form-label fw-semibold">Doctor</label>
                 <select class="form-select" id="walkin-doctor" name="doctor_id" required>
                     <option value="">Choose doctor...</option>
                     {% for doc in active_doctors %}
@@ -56,75 +66,111 @@
                     {% endfor %}
                 </select>
             </div>
-            <div class="col-md-2">
-                <button type="submit" class="btn btn-primary w-100">Add</button>
+            <div class="col-12 col-md-2">
+                <button type="submit" class="btn btn-primary w-100">
+                    <i class="fa-solid fa-plus" aria-hidden="true"></i>
+                    <span>Add</span>
+                </button>
             </div>
         </form>
     </div>
 </div>
 
-<!-- Today's Queue Grouped by Doctor -->
-{% for doc in doctors %}
-    {% set doc_appts = appointments_by_doctor.get(doc.id, []) %}
-    <div class="card shadow-sm mb-4">
-        <div class="card-header bg-white d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2">
-            <div>
-                <h2 class="h5 mb-0">{{ doc.user.name }}</h2>
-                <small class="text-muted">
-                    {{ doc.specialization }} &bull; Room {{ doc.room_no }}
-                </small>
-            </div>
-            <form method="POST" action="{{ url_for('call_next_patient', doctor_id=doc.id) }}">
-                <button type="submit" class="btn btn-primary btn-sm">Call Next</button>
-            </form>
-        </div>
-        <div class="card-body">
-            {% if doc_appts %}
-                <div class="table-responsive">
-                    <table class="table table-hover align-middle mb-0">
-                        <thead class="table-light">
-                            <tr>
-                                <th>Token</th>
-                                <th>Patient Name</th>
-                                <th>Status</th>
-                                <th>Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {% for appt in doc_appts %}
-                                <tr>
-                                    <td class="fw-bold text-primary">{{ appt.token_number }}</td>
-                                    <td>{{ appt.patient.name }}</td>
-                                    <td>
-                                        <span class="badge bg-{{ status_badges.get(appt.status, 'secondary') }}{% if appt.status in ['Waiting', 'In Consultation'] %} text-dark{% endif %}">
-                                            {{ appt.status }}
-                                        </span>
-                                    </td>
-                                    <td>
-                                        <div class="d-flex gap-2">
-                                            {% if can_change(appt.status, 'Skipped') %}
-                                                <form method="POST" action="{{ url_for('update_appointment_status', appointment_id=appt.id) }}">
-                                                    <input type="hidden" name="new_status" value="Skipped">
-                                                    <button type="submit" class="btn btn-outline-danger btn-sm">Skip</button>
-                                                </form>
-                                            {% endif %}
-                                            {% if can_change(appt.status, 'Cancelled') %}
-                                                <form method="POST" action="{{ url_for('update_appointment_status', appointment_id=appt.id) }}">
-                                                    <input type="hidden" name="new_status" value="Cancelled">
-                                                    <button type="submit" class="btn btn-outline-secondary btn-sm">Cancel</button>
-                                                </form>
-                                            {% endif %}
-                                        </div>
-                                    </td>
-                                </tr>
-                            {% endfor %}
-                        </tbody>
-                    </table>
+<!-- Today's Queue Grouped by Doctor (3 columns on desktop, 1 on phone) -->
+<div class="row g-4">
+    {% for doc in doctors %}
+        {% set doc_appts = appointments_by_doctor.get(doc.id, []) %}
+        {% set doc_waiting = doc_appts | selectattr('status', 'equalto', 'Waiting') | list | length %}
+        <div class="col-12 col-lg-4">
+            <div class="card h-100">
+                <div class="card-header d-flex justify-content-between align-items-start gap-2">
+                    <div>
+                        <h2 class="h6 fw-bold mb-1">{{ doc.user.name }}</h2>
+                        <div class="small text-muted mb-2">
+                            {{ doc.specialization }} &bull; Room {{ doc.room_no }}
+                        </div>
+                        <span class="role-pill">{{ doc_waiting }} waiting</span>
+                    </div>
+                    <form method="POST" action="{{ url_for('call_next_patient', doctor_id=doc.id) }}">
+                        <button type="submit" class="btn btn-primary btn-sm">Call Next</button>
+                    </form>
                 </div>
-            {% else %}
-                <p class="text-muted mb-0">No appointments for today.</p>
-            {% endif %}
+                <div class="card-body">
+                    {% if doc_appts %}
+                        <div class="table-responsive">
+                            <table class="table table-hover align-middle mb-0">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th>Token</th>
+                                        <th>Patient</th>
+                                        <th>Status</th>
+                                        <th>Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for appt in doc_appts %}
+                                        {% set b_cls, b_icon = badge_meta.get(appt.status, ('status-cancelled', 'fa-circle-info')) %}
+                                        <tr>
+                                            <td class="token-text fw-bold text-primary">{{ appt.token_number }}</td>
+                                            <td>{{ appt.patient.name }}</td>
+                                            <td>
+                                                <span class="status-badge {{ b_cls }}">
+                                                    <i class="fa-solid {{ b_icon }}" aria-hidden="true"></i>
+                                                    <span>{{ appt.status }}</span>
+                                                </span>
+                                            </td>
+                                            <td>
+                                                <div class="d-flex gap-2">
+                                                    {% if can_change(appt.status, 'Skipped') %}
+                                                        <form
+                                                            method="POST"
+                                                            action="{{ url_for('update_appointment_status', appointment_id=appt.id) }}"
+                                                            data-confirm="Skip this patient?"
+                                                        >
+                                                            <input type="hidden" name="new_status" value="Skipped">
+                                                            <button
+                                                                type="submit"
+                                                                class="btn btn-outline-danger btn-icon"
+                                                                aria-label="Skip {{ appt.token_number }}"
+                                                                title="Skip"
+                                                            >
+                                                                <i class="fa-solid fa-forward" aria-hidden="true"></i>
+                                                            </button>
+                                                        </form>
+                                                    {% endif %}
+                                                    {% if can_change(appt.status, 'Cancelled') %}
+                                                        <form
+                                                            method="POST"
+                                                            action="{{ url_for('update_appointment_status', appointment_id=appt.id) }}"
+                                                            data-confirm="Cancel this appointment?"
+                                                        >
+                                                            <input type="hidden" name="new_status" value="Cancelled">
+                                                            <button
+                                                                type="submit"
+                                                                class="btn btn-outline-secondary btn-icon"
+                                                                aria-label="Cancel {{ appt.token_number }}"
+                                                                title="Cancel"
+                                                            >
+                                                                <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                                                            </button>
+                                                        </form>
+                                                    {% endif %}
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    {% else %}
+                        <div class="text-center text-muted py-4">
+                            <i class="fa-solid fa-calendar-day fs-4 mb-2 d-block" aria-hidden="true"></i>
+                            No patients today
+                        </div>
+                    {% endif %}
+                </div>
+            </div>
         </div>
-    </div>
-{% endfor %}
+    {% endfor %}
+</div>
 {% endblock %}

@@ -297,6 +297,7 @@ function initAdminDashboard() {
 
     const apiUrl = appEl.dataset.apiUrl;
     const errorBanner = document.getElementById("admin-error");
+    const liveDot = document.getElementById("admin-live-dot");
     const totalEl = document.getElementById("stat-total-today");
     const completedEl = document.getElementById("stat-completed");
     const waitingEl = document.getElementById("stat-waiting");
@@ -304,17 +305,50 @@ function initAdminDashboard() {
     const cancelledEl = document.getElementById("stat-cancelled");
     const skippedEl = document.getElementById("stat-skipped");
 
+    const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let isFirstPoll = true;
+
+    const statusChartColors = {
+        "Waiting": "#F59E0B",
+        "Called": "#1E40AF",
+        "In Consultation": "#0891B2",
+        "Completed": "#16A34A",
+        "Cancelled": "#64748B",
+        "Skipped": "#DC2626",
+    };
+
+    const gridOptions = {
+        color: "#E2E8F0",
+        drawBorder: false,
+    };
+
     // Create the three Chart.js instances once and update them in place
     const perDoctorChart = new Chart(document.getElementById("perDoctorChart"), {
         type: "bar",
         data: {
             labels: [],
-            datasets: [{ label: "Patients", data: [], backgroundColor: "#0d6efd" }],
+            datasets: [
+                {
+                    label: "Patients",
+                    data: [],
+                    backgroundColor: "#0B7A75",
+                    hoverBackgroundColor: "#5EC4BE",
+                    borderRadius: 8,
+                    borderSkipped: false,
+                },
+            ],
         },
         options: {
             responsive: true,
             maintainAspectRatio: false,
-            scales: { y: { beginAtZero: true, ticks: { precision: 0 } } },
+            plugins: {
+                legend: { display: false },
+                tooltip: { backgroundColor: "#0F172A", padding: 10, cornerRadius: 8 },
+            },
+            scales: {
+                x: { grid: { display: false } },
+                y: { beginAtZero: true, ticks: { precision: 0 }, grid: gridOptions },
+            },
         },
     });
 
@@ -326,8 +360,10 @@ function initAdminDashboard() {
                 {
                     label: "Appointments",
                     data: [],
-                    borderColor: "#0d6efd",
-                    backgroundColor: "rgba(13, 110, 253, 0.15)",
+                    borderColor: "#0B7A75",
+                    backgroundColor: "rgba(94, 196, 190, 0.25)",
+                    pointBackgroundColor: "#0B7A75",
+                    pointHoverBackgroundColor: "#5EC4BE",
                     fill: true,
                     tension: 0.3,
                 },
@@ -336,7 +372,14 @@ function initAdminDashboard() {
         options: {
             responsive: true,
             maintainAspectRatio: false,
-            scales: { y: { beginAtZero: true, ticks: { precision: 0 } } },
+            plugins: {
+                legend: { display: false },
+                tooltip: { backgroundColor: "#0F172A", padding: 10, cornerRadius: 8 },
+            },
+            scales: {
+                x: { grid: { display: false } },
+                y: { beginAtZero: true, ticks: { precision: 0 }, grid: gridOptions },
+            },
         },
     });
 
@@ -347,16 +390,43 @@ function initAdminDashboard() {
             datasets: [
                 {
                     data: [],
-                    backgroundColor: ["#ffc107", "#0d6efd", "#0dcaf0", "#198754", "#6c757d", "#dc3545"],
+                    backgroundColor: [],
+                    borderWidth: 0,
                 },
             ],
         },
         options: {
             responsive: true,
             maintainAspectRatio: false,
-            plugins: { legend: { position: "bottom" } },
+            cutout: "65%",
+            plugins: {
+                legend: { position: "bottom", labels: { boxWidth: 12, padding: 12 } },
+                tooltip: { backgroundColor: "#0F172A", padding: 10, cornerRadius: 8 },
+            },
         },
     });
+
+    function animateCountUp(el, targetValue, isDecimal) {
+        if (!el) return;
+        const target = Number(targetValue) || 0;
+        if (prefersReducedMotion || target === 0) {
+            el.textContent = isDecimal ? target : Math.round(target);
+            return;
+        }
+        const duration = 500;
+        const start = performance.now();
+        function step(now) {
+            const progress = Math.min((now - start) / duration, 1);
+            const current = target * progress;
+            el.textContent = isDecimal ? current.toFixed(1) : Math.round(current);
+            if (progress < 1) {
+                requestAnimationFrame(step);
+            } else {
+                el.textContent = targetValue;
+            }
+        }
+        requestAnimationFrame(step);
+    }
 
     async function pollAdminStats() {
         try {
@@ -367,11 +437,19 @@ function initAdminDashboard() {
             const data = await response.json();
             errorBanner.classList.add("d-none");
 
-            // Update summary cards
-            totalEl.textContent = data.total_today;
-            completedEl.textContent = data.completed;
-            waitingEl.textContent = data.waiting;
-            avgWaitEl.textContent = data.avg_wait_minutes;
+            // Count up from 0 on first load (500ms), then update directly
+            if (isFirstPoll) {
+                isFirstPoll = false;
+                animateCountUp(totalEl, data.total_today, false);
+                animateCountUp(completedEl, data.completed, false);
+                animateCountUp(waitingEl, data.waiting, false);
+                animateCountUp(avgWaitEl, data.avg_wait_minutes, String(data.avg_wait_minutes).includes("."));
+            } else {
+                totalEl.textContent = data.total_today;
+                completedEl.textContent = data.completed;
+                waitingEl.textContent = data.waiting;
+                avgWaitEl.textContent = data.avg_wait_minutes;
+            }
             cancelledEl.textContent = data.cancelled;
             skippedEl.textContent = data.skipped;
 
@@ -387,7 +465,15 @@ function initAdminDashboard() {
             const statusLabels = Object.keys(data.status_breakdown);
             statusBreakdownChart.data.labels = statusLabels;
             statusBreakdownChart.data.datasets[0].data = statusLabels.map((k) => data.status_breakdown[k]);
+            statusBreakdownChart.data.datasets[0].backgroundColor = statusLabels.map(
+                (k) => statusChartColors[k] || "#64748B"
+            );
             statusBreakdownChart.update();
+
+            if (liveDot) {
+                liveDot.classList.add("blink");
+                setTimeout(() => liveDot.classList.remove("blink"), 200);
+            }
         } catch (err) {
             errorBanner.textContent = "Reconnecting...";
             errorBanner.classList.remove("d-none");
@@ -527,6 +613,41 @@ function initBookingQuickDates() {
     });
 }
 
+// Doctor console: live mm:ss consultation timer and N / Space keyboard shortcut
+function initDoctorConsole() {
+    const primaryForm = document.getElementById("doctor-primary-form");
+    const timerEl = document.getElementById("consult-timer");
+
+    if (timerEl) {
+        let elapsedSeconds = 0;
+        setInterval(() => {
+            elapsedSeconds += 1;
+            const mins = String(Math.floor(elapsedSeconds / 60)).padStart(2, "0");
+            const secs = String(elapsedSeconds % 60).padStart(2, "0");
+            timerEl.textContent = `${mins}:${secs}`;
+        }, 1000);
+    }
+
+    if (primaryForm) {
+        document.addEventListener("keydown", (event) => {
+            const activeTag = document.activeElement ? document.activeElement.tagName : "";
+            if (activeTag === "INPUT" || activeTag === "TEXTAREA" || activeTag === "SELECT") {
+                return;
+            }
+            const isN = event.key === "n" || event.key === "N";
+            const isSpace = event.code === "Space" && activeTag !== "BUTTON" && activeTag !== "A";
+            if (!isN && !isSpace) return;
+
+            event.preventDefault();
+            if (typeof primaryForm.requestSubmit === "function") {
+                primaryForm.requestSubmit();
+            } else {
+                primaryForm.submit();
+            }
+        });
+    }
+}
+
 document.addEventListener("DOMContentLoaded", () => {
     initFlashToasts();
     initConfirmDialogs();
@@ -536,5 +657,6 @@ document.addEventListener("DOMContentLoaded", () => {
     initBookingQuickDates();
     initLiveQueuePage();
     initAppointmentTracker();
+    initDoctorConsole();
     initAdminDashboard();
 });

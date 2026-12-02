@@ -3,79 +3,162 @@
 {% block title %}Doctor Dashboard - Smart Hospital{% endblock %}
 
 {% block content %}
+{% set badge_meta = {
+    'Waiting': ('status-waiting', 'fa-clock'),
+    'Called': ('status-called', 'fa-bell'),
+    'In Consultation': ('status-inconsultation', 'fa-stethoscope'),
+    'Completed': ('status-completed', 'fa-check'),
+    'Cancelled': ('status-cancelled', 'fa-xmark'),
+    'Skipped': ('status-skipped', 'fa-forward')
+} %}
+{% set waiting_appts = appointments | selectattr('status', 'equalto', 'Waiting') | list %}
+
 <!-- Welcome Header -->
-<div class="card shadow-sm mb-4">
+<div class="card mb-4">
     <div class="card-body d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2">
         <div>
-            <h1 class="h3 mb-2">Welcome, {{ current_user.name }}</h1>
+            <h1 class="h3 fw-bold mb-2">Welcome, {{ current_user.name }}</h1>
             <p class="text-muted mb-0">
-                Role: <span class="badge bg-primary text-capitalize">{{ current_user.role }}</span>
+                <span class="role-pill text-capitalize">{{ current_user.role }}</span>
                 {% if doctor %}
                     <span class="ms-2">{{ doctor.specialization }} &bull; Room {{ doctor.room_no }}</span>
                 {% endif %}
             </p>
         </div>
-        <span class="text-muted small">Date: {{ today_str }}</span>
+        <span class="text-muted small">{{ today_str }}</span>
     </div>
 </div>
 
-<!-- Current Patient Card -->
-<div class="card shadow-sm mb-4">
-    <div class="card-header bg-white">
-        <h2 class="h5 mb-0">Current Patient</h2>
-    </div>
-    <div class="card-body">
-        {% if current_patient %}
-            <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
-                <div>
-                    <div class="display-6 fw-bold text-primary mb-1">{{ current_patient.token_number }}</div>
-                    <p class="mb-1">
-                        <strong>{{ current_patient.patient.name }}</strong>
-                        &bull; Phone: {{ current_patient.patient.phone }}
-                    </p>
-                    <span class="badge bg-{{ status_badges.get(current_patient.status, 'secondary') }}{% if current_patient.status in ['Waiting', 'In Consultation'] %} text-dark{% endif %}">
-                        {{ current_patient.status }}
+<!-- Main Doctor Console: Current Patient (Left) & Up Next (Right) -->
+<div class="row g-4 mb-4">
+    <div class="col-12 col-lg-7">
+        <div class="card h-100">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h2 class="h5 fw-bold mb-0">Current Patient</h2>
+                {% if current_patient and current_patient.status == 'In Consultation' %}
+                    <span class="consult-timer-pill" id="consult-timer-wrap">
+                        <i class="fa-solid fa-stopwatch" aria-hidden="true"></i>
+                        <span>In consultation: <strong id="consult-timer" class="token-text">00:00</strong></span>
                     </span>
-                </div>
-
-                <!-- Status Transition Action Button -->
-                <div>
-                    {% if current_patient.status == 'Called' %}
-                        <form method="POST" action="{{ url_for('update_appointment_status', appointment_id=current_patient.id) }}">
-                            <input type="hidden" name="new_status" value="In Consultation">
-                            <button type="submit" class="btn btn-info text-dark fw-semibold">
-                                Start Consultation
-                            </button>
-                        </form>
-                    {% elif current_patient.status == 'In Consultation' %}
-                        <form method="POST" action="{{ url_for('update_appointment_status', appointment_id=current_patient.id) }}">
-                            <input type="hidden" name="new_status" value="Completed">
-                            <button type="submit" class="btn btn-success fw-semibold">
-                                Complete
-                            </button>
-                        </form>
-                    {% endif %}
-                </div>
-            </div>
-        {% else %}
-            <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
-                <p class="text-muted mb-0">No active patient</p>
-                {% if doctor %}
-                    <form method="POST" action="{{ url_for('call_next_patient', doctor_id=doctor.id) }}">
-                        <button type="submit" class="btn btn-primary fw-semibold">
-                            Call Next
-                        </button>
-                    </form>
                 {% endif %}
             </div>
-        {% endif %}
+            <div class="card-body d-flex flex-column justify-content-between gap-4">
+                {% if current_patient %}
+                    {% set cp_cls, cp_icon = badge_meta.get(current_patient.status, ('status-cancelled', 'fa-circle-info')) %}
+                    <div>
+                        <div class="d-flex flex-wrap align-items-center gap-3 mb-3">
+                            <span class="token-text fw-bold doctor-current-token">
+                                {{ current_patient.token_number }}
+                            </span>
+                            <span class="status-badge {{ cp_cls }}">
+                                <i class="fa-solid {{ cp_icon }}" aria-hidden="true"></i>
+                                <span>{{ current_patient.status }}</span>
+                            </span>
+                        </div>
+                        <h3 class="h5 fw-bold mb-1">{{ current_patient.patient.name }}</h3>
+                        <p class="text-muted mb-0">
+                            <i class="fa-solid fa-phone me-2" aria-hidden="true"></i>{{ current_patient.patient.phone }}
+                        </p>
+                    </div>
+
+                    <div>
+                        {% if current_patient.status == 'Called' %}
+                            <form
+                                id="doctor-primary-form"
+                                method="POST"
+                                action="{{ url_for('update_appointment_status', appointment_id=current_patient.id) }}"
+                            >
+                                <input type="hidden" name="new_status" value="In Consultation">
+                                <button type="submit" class="btn btn-primary doctor-action-btn w-100">
+                                    <i class="fa-solid fa-stethoscope"></i>
+                                    <span>Start Consultation</span>
+                                </button>
+                            </form>
+                        {% elif current_patient.status == 'In Consultation' %}
+                            <form
+                                id="doctor-primary-form"
+                                method="POST"
+                                action="{{ url_for('update_appointment_status', appointment_id=current_patient.id) }}"
+                            >
+                                <input type="hidden" name="new_status" value="Completed">
+                                <button type="submit" class="btn btn-primary doctor-action-btn w-100">
+                                    <i class="fa-solid fa-circle-check"></i>
+                                    <span>Complete</span>
+                                </button>
+                            </form>
+                        {% endif %}
+                        <p class="text-muted small text-center mt-2 mb-0">
+                            Shortcut: press <kbd>N</kbd> or <kbd>Space</kbd>
+                        </p>
+                    </div>
+                {% else %}
+                    <div class="text-center py-3">
+                        <div class="fs-1 text-muted mb-2">
+                            <i class="fa-solid fa-user-clock" aria-hidden="true"></i>
+                        </div>
+                        <p class="text-muted fw-medium mb-0">No active patient</p>
+                    </div>
+
+                    {% if doctor %}
+                        <div>
+                            <form
+                                id="doctor-primary-form"
+                                method="POST"
+                                action="{{ url_for('call_next_patient', doctor_id=doctor.id) }}"
+                            >
+                                <button type="submit" class="btn btn-primary doctor-action-btn w-100">
+                                    <i class="fa-solid fa-bullhorn"></i>
+                                    <span>Call Next</span>
+                                </button>
+                            </form>
+                            <p class="text-muted small text-center mt-2 mb-0">
+                                Shortcut: press <kbd>N</kbd> or <kbd>Space</kbd>
+                            </p>
+                        </div>
+                    {% endif %}
+                {% endif %}
+            </div>
+        </div>
+    </div>
+
+    <!-- Up Next Queue Panel -->
+    <div class="col-12 col-lg-5">
+        <div class="card h-100">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h2 class="h5 fw-bold mb-0">Up next</h2>
+                <span class="role-pill">{{ waiting_appts | length }} waiting</span>
+            </div>
+            <div class="card-body">
+                {% if waiting_appts %}
+                    <ul class="list-group list-group-flush">
+                        {% for appt in waiting_appts[:5] %}
+                            <li class="list-group-item d-flex justify-content-between align-items-center px-0 py-3">
+                                <div class="d-flex align-items-center gap-3">
+                                    <span class="token-text fw-bold fs-5 text-primary">{{ appt.token_number }}</span>
+                                    <span class="fw-medium">{{ appt.patient.name }}</span>
+                                </div>
+                                <span class="status-badge status-waiting">
+                                    <i class="fa-solid fa-clock" aria-hidden="true"></i>
+                                    <span>Waiting</span>
+                                </span>
+                            </li>
+                        {% endfor %}
+                    </ul>
+                {% else %}
+                    <div class="text-center text-muted py-4">
+                        <i class="fa-solid fa-mug-hot fs-3 mb-2 d-block" aria-hidden="true"></i>
+                        No patients waiting
+                    </div>
+                {% endif %}
+            </div>
+        </div>
     </div>
 </div>
 
-<!-- Today's Queue Table -->
-<div class="card shadow-sm">
-    <div class="card-header bg-white">
-        <h2 class="h5 mb-0">Today's Appointments</h2>
+<!-- Today's Full Queue Table -->
+<div class="card">
+    <div class="card-header">
+        <h2 class="h5 fw-bold mb-0">Today's Appointments</h2>
     </div>
     <div class="card-body">
         {% if appointments %}
@@ -90,12 +173,14 @@
                     </thead>
                     <tbody>
                         {% for appt in appointments %}
+                            {% set b_cls, b_icon = badge_meta.get(appt.status, ('status-cancelled', 'fa-circle-info')) %}
                             <tr>
-                                <td class="fw-bold text-primary">{{ appt.token_number }}</td>
+                                <td class="token-text fw-bold text-primary">{{ appt.token_number }}</td>
                                 <td>{{ appt.patient.name }}</td>
                                 <td>
-                                    <span class="badge bg-{{ status_badges.get(appt.status, 'secondary') }}{% if appt.status in ['Waiting', 'In Consultation'] %} text-dark{% endif %}">
-                                        {{ appt.status }}
+                                    <span class="status-badge {{ b_cls }}">
+                                        <i class="fa-solid {{ b_icon }}" aria-hidden="true"></i>
+                                        <span>{{ appt.status }}</span>
                                     </span>
                                 </td>
                             </tr>
