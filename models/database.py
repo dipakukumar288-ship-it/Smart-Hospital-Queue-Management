@@ -97,6 +97,8 @@ class Appointment(db.Model):
     symptoms = db.Column(db.Text, nullable=True)
     time_limit_minutes = db.Column(db.Integer, nullable=True)
     doctor_notes = db.Column(db.Text, nullable=True)
+    admin_override_note = db.Column(db.Text, nullable=True)
+    admin_override_at = db.Column(db.DateTime, nullable=True)
 
     # Relationships to access appointment.patient and appointment.doctor directly
     patient = db.relationship("User", foreign_keys=[patient_id], backref="appointments")

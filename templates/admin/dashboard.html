@@ -650,6 +650,9 @@
                                                     <i class="fa-solid {{ p_icon }}" aria-hidden="true"></i>
                                                     <span>{{ appt.status }}</span>
                                                 </span>
+                                                {% if appt.admin_override_note %}
+                                                    <span class="role-pill ms-1" title="{{ appt.admin_override_note }}">Admin override</span>
+                                                {% endif %}
                                             {% elif row.has_pending_request %}
                                                 <span class="status-badge status-waiting">
                                                     <i class="fa-solid fa-clock" aria-hidden="true"></i>
@@ -672,7 +675,7 @@
                                                     method="POST"
                                                     action="{{ url_for('admin_reassign_appointment', appointment_id=appt.id) }}"
                                                     data-confirm="Move this patient to another doctor?"
-                                                    class="d-flex gap-2 align-items-center"
+                                                    class="d-flex gap-2 align-items-center mb-2"
                                                 >
                                                     <label for="reassign-{{ appt.id }}" class="visually-hidden">New doctor</label>
                                                     <select id="reassign-{{ appt.id }}" name="doctor_id" class="form-select form-select-sm" required>
@@ -682,9 +685,76 @@
                                                             {% endif %}
                                                         {% endfor %}
                                                     </select>
-                                                    <button type="submit" class="btn btn-outline-primary btn-sm">Reassign</button>
+                                                    <button type="submit" class="btn btn-outline-primary">Reassign</button>
                                                 </form>
-                                            {% else %}
+                                            {% endif %}
+
+                                            {% if appt and appt.status in ['Waiting', 'Called', 'In Consultation', 'Skipped'] %}
+                                                <div class="d-flex flex-wrap gap-2">
+                                                    <button
+                                                        type="button"
+                                                        class="btn btn-outline-success btn-toggle-override"
+                                                        data-target="override-discharge-{{ appt.id }}"
+                                                        data-sibling="override-cancel-{{ appt.id }}"
+                                                        aria-label="Mark {{ p.name }} ({{ appt.token_number }}) discharged"
+                                                    >
+                                                        <i class="fa-solid fa-check" aria-hidden="true"></i>
+                                                        <span>Mark discharged</span>
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        class="btn btn-outline-danger btn-toggle-override"
+                                                        data-target="override-cancel-{{ appt.id }}"
+                                                        data-sibling="override-discharge-{{ appt.id }}"
+                                                        aria-label="Cancel {{ p.name }} ({{ appt.token_number }})"
+                                                    >
+                                                        <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                                                        <span>Cancel</span>
+                                                    </button>
+                                                </div>
+
+                                                <form
+                                                    id="override-discharge-{{ appt.id }}"
+                                                    class="d-none mt-2"
+                                                    method="POST"
+                                                    action="{{ url_for('admin_discharge_appointment', appointment_id=appt.id) }}"
+                                                    data-confirm="Mark this patient as discharged?"
+                                                >
+                                                    <label for="discharge-reason-{{ appt.id }}" class="form-label small fw-semibold mb-1">Discharge reason (5–200 chars)</label>
+                                                    <textarea
+                                                        id="discharge-reason-{{ appt.id }}"
+                                                        name="reason"
+                                                        class="form-control form-control-sm mb-2"
+                                                        rows="2"
+                                                        minlength="5"
+                                                        maxlength="200"
+                                                        placeholder="Reason for marking discharged..."
+                                                        required
+                                                    ></textarea>
+                                                    <button type="submit" class="btn btn-success w-100">Confirm discharge</button>
+                                                </form>
+
+                                                <form
+                                                    id="override-cancel-{{ appt.id }}"
+                                                    class="d-none mt-2"
+                                                    method="POST"
+                                                    action="{{ url_for('admin_cancel_appointment', appointment_id=appt.id) }}"
+                                                    data-confirm="Cancel this appointment?"
+                                                >
+                                                    <label for="cancel-reason-{{ appt.id }}" class="form-label small fw-semibold mb-1">Cancel reason (5–200 chars)</label>
+                                                    <textarea
+                                                        id="cancel-reason-{{ appt.id }}"
+                                                        name="reason"
+                                                        class="form-control form-control-sm mb-2"
+                                                        rows="2"
+                                                        minlength="5"
+                                                        maxlength="200"
+                                                        placeholder="Reason for cancellation..."
+                                                        required
+                                                    ></textarea>
+                                                    <button type="submit" class="btn btn-danger w-100">Confirm cancel</button>
+                                                </form>
+                                            {% elif not (appt and appt.status == 'Waiting') %}
                                                 <span class="text-muted small">&mdash;</span>
                                             {% endif %}
                                         </td>

@@ -1604,6 +1604,73 @@ def admin_reassign_appointment(appointment_id):
     return redirect(url_for("admin_dashboard") + "#tab-patients")
 
 
+ALLOWED_ADMIN_OVERRIDE_FROM = ("Waiting", "Called", "In Consultation", "Skipped")
+
+
+def _apply_admin_appointment_override(appointment_id, target_status):
+    """Shared handler for admin discharge (Completed) and cancel (Cancelled) overrides."""
+    appt = db.session.get(Appointment, appointment_id)
+    if not appt:
+        flash("Appointment not found.", "danger")
+        return redirect(url_for("admin_dashboard") + "#patients")
+
+    if appt.status not in ALLOWED_ADMIN_OVERRIDE_FROM:
+        flash(
+            f"Cannot override appointment {appt.token_number}: status is already {appt.status}.",
+            "danger",
+        )
+        return redirect(url_for("admin_dashboard") + "#patients")
+
+    reason = request.form.get("reason", "").strip()
+    if len(reason) < 5 or len(reason) > 200:
+        flash("Please enter a reason between 5 and 200 characters.", "danger")
+        return redirect(url_for("admin_dashboard") + "#patients")
+
+    old_status = appt.status
+    now = datetime.now()
+    doc_name = appt.doctor.user.name if appt.doctor and appt.doctor.user else "Unknown"
+
+    if target_status == "Completed":
+        if appt.called_at is None:
+            appt.called_at = now
+        appt.completed_at = now
+        appt.status = "Completed"
+        appt.admin_override_note = f"Marked discharged by admin: {reason}"
+        appt.admin_override_at = now
+        action_name = "appointment_discharged"
+        flash_msg = f"{appt.token_number} marked as Completed"
+        flash_cat = "success"
+    else:
+        appt.status = "Cancelled"
+        appt.admin_override_note = f"Marked cancelled by admin: {reason}"
+        appt.admin_override_at = now
+        action_name = "appointment_cancelled"
+        flash_msg = f"{appt.token_number} marked as Cancelled"
+        flash_cat = "info"
+
+    db.session.commit()
+    log_activity(
+        action_name,
+        f"Token {appt.token_number} ({doc_name}, was {old_status}): {reason}",
+    )
+    flash(flash_msg, flash_cat)
+    return redirect(url_for("admin_dashboard") + "#patients")
+
+
+# Admin-only: Override discharge (mark Waiting/Called/In Consultation/Skipped -> Completed)
+@app.route("/admin/appointments/<int:appointment_id>/discharge", methods=["POST"])
+@role_required("admin")
+def admin_discharge_appointment(appointment_id):
+    return _apply_admin_appointment_override(appointment_id, "Completed")
+
+
+# Admin-only: Override cancel (mark Waiting/Called/In Consultation/Skipped -> Cancelled)
+@app.route("/admin/appointments/<int:appointment_id>/cancel", methods=["POST"])
+@role_required("admin")
+def admin_cancel_appointment(appointment_id):
+    return _apply_admin_appointment_override(appointment_id, "Cancelled")
+
+
 # Admin-only: Add a new doctor account and profile
 @app.route("/admin/doctors/add", methods=["POST"])
 @role_required("admin")

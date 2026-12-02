@@ -887,7 +887,8 @@ function initAdminTabsAndPatients() {
     const tabList = document.getElementById("adminTabs");
     if (tabList && typeof bootstrap !== "undefined" && bootstrap.Tab) {
         if (window.location.hash) {
-            const targetBtn = tabList.querySelector(`[data-bs-target="${window.location.hash}"]`);
+            const hashTarget = window.location.hash === "#patients" ? "#tab-patients" : window.location.hash;
+            const targetBtn = tabList.querySelector(`[data-bs-target="${hashTarget}"]`);
             if (targetBtn) {
                 bootstrap.Tab.getOrCreateInstance(targetBtn).show();
             }
@@ -1218,6 +1219,22 @@ function initAdminManagementHelpers() {
             });
         });
     }
+
+    document.querySelectorAll(".btn-toggle-override").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            const targetForm = document.getElementById(btn.dataset.target || "");
+            const siblingForm = document.getElementById(btn.dataset.sibling || "");
+            if (siblingForm) siblingForm.classList.add("d-none");
+            if (targetForm) {
+                const willShow = targetForm.classList.contains("d-none");
+                targetForm.classList.toggle("d-none", !willShow);
+                if (willShow) {
+                    const ta = targetForm.querySelector("textarea[name='reason']");
+                    if (ta) ta.focus();
+                }
+            }
+        });
+    });
 }
 
 document.addEventListener("DOMContentLoaded", () => {
