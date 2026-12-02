@@ -1,15 +1,19 @@
 """
 Seed script for Smart Hospital Queue Management System (HS07).
 Drops and recreates all database tables, then inserts sample accounts
-for testing (1 admin, 1 receptionist, 5 doctors, and 5 patients).
+(1 admin, 1 receptionist, 5 doctors, 5 patients) and 3 Waiting
+appointments for today per doctor.
 """
 
+from datetime import date
+
 from app import app
-from models.database import Doctor, User, db
+from models.database import Appointment, Doctor, User, db
+from utils import generate_token
 
 
 def seed_database():
-    """Reset database and populate initial test users and doctor profiles."""
+    """Reset database and populate initial test users, doctors, and appointments."""
     with app.app_context():
         # Drop existing tables and recreate them from the models
         db.drop_all()
@@ -48,6 +52,7 @@ def seed_database():
             ("Dr. Sanjay Kumar", "sanjay@hospital.com", "General Medicine", "105", "E", "9000000105"),
         ]
 
+        doctor_profiles = []
         for name, email, specialization, room_no, prefix, phone in doctors_data:
             doc_user = User(
                 name=name,
@@ -68,6 +73,8 @@ def seed_database():
                 prefix=prefix,
             )
             db.session.add(doc_profile)
+            db.session.flush()
+            doctor_profiles.append(doc_profile)
             created_accounts.append(("doctor", f"{name} ({specialization}, Room {room_no}, Prefix {prefix})", email, "doctor123"))
 
         # 4. Create 5 Patient accounts
@@ -79,6 +86,7 @@ def seed_database():
             ("Vikram", "vikram@example.com", "9800000005"),
         ]
 
+        patient_users = []
         for name, email, phone in patients_data:
             patient = User(
                 name=name,
@@ -88,14 +96,36 @@ def seed_database():
             )
             patient.set_password("patient123")
             db.session.add(patient)
+            db.session.flush()
+            patient_users.append(patient)
             created_accounts.append(("patient", name, email, "patient123"))
+
+        # 5. Create 3 Waiting appointments for today per doctor (using sample patients)
+        today = date.today()
+        created_appointments = 0
+        for doc_idx, doc_profile in enumerate(doctor_profiles):
+            for offset in range(3):
+                patient_user = patient_users[(doc_idx + offset) % len(patient_users)]
+                token = generate_token(doc_profile, today)
+                appt = Appointment(
+                    patient_id=patient_user.id,
+                    doctor_id=doc_profile.id,
+                    date=today,
+                    token_number=token,
+                    status="Waiting",
+                )
+                db.session.add(appt)
+                # Flush after each insert so generate_token counts the newly added appointment
+                db.session.flush()
+                created_appointments += 1
 
         # Save all changes to SQLite
         db.session.commit()
 
-        # Print summary of created accounts
+        # Print summary of created accounts and appointments
         print("=== Database Seeded Successfully ===")
         print(f"Total accounts created: {len(created_accounts)}")
+        print(f"Total today's appointments created: {created_appointments} (3 per doctor)")
         print("-" * 70)
         for role, label, email, password in created_accounts:
             print(f"[{role.upper():12}] {label} | Email: {email} | Password: {password}")

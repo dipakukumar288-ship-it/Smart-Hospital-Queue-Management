@@ -1,6 +1,6 @@
 """
 Smart Hospital Queue Management System (HS07)
-Phase 3: Live queue tracking and JSON polling APIs for patients.
+Phase 4 (Part 1): Queue control routes and doctor dashboard.
 """
 
 from datetime import date
@@ -17,7 +17,13 @@ from flask_login import (
 )
 
 from models.database import Appointment, Doctor, User, db
-from utils import ACTIVE_QUEUE_STATUSES, STATUS_BADGES, estimate_wait, generate_token
+from utils import (
+    ACTIVE_QUEUE_STATUSES,
+    STATUS_BADGES,
+    can_change,
+    estimate_wait,
+    generate_token,
+)
 
 # Create the Flask application instance
 app = Flask(__name__)
@@ -419,10 +425,120 @@ def api_appointment_status(appointment_id):
     )
 
 
+def can_manage_doctor_queue(doctor_id):
+    """Return True if the logged-in doctor (own queue) or receptionist may act."""
+    if current_user.role == "receptionist":
+        return True
+    if current_user.role == "doctor" and current_user.doctor_profile:
+        return current_user.doctor_profile.id == doctor_id
+    return False
+
+
+# Queue Control: Call the earliest Waiting patient for a doctor today
+@app.route("/queue/call-next/<int:doctor_id>", methods=["POST"])
+@login_required
+def call_next_patient(doctor_id):
+    if not can_manage_doctor_queue(doctor_id):
+        flash("Access denied. You do not have permission to call the next patient.", "danger")
+        return redirect_to_dashboard(current_user.role)
+
+    doctor = db.session.get(Doctor, doctor_id)
+    if not doctor:
+        flash("Doctor not found.", "danger")
+        return redirect_to_dashboard(current_user.role)
+
+    today = date.today()
+
+    # Refuse if this doctor already has a Called or In Consultation patient today
+    active_appt = Appointment.query.filter(
+        Appointment.doctor_id == doctor.id,
+        Appointment.date == today,
+        Appointment.status.in_(("Called", "In Consultation")),
+    ).first()
+    if active_appt:
+        flash(
+            f"Cannot call next: {active_appt.token_number} is currently {active_appt.status}.",
+            "danger",
+        )
+        return redirect_to_dashboard(current_user.role)
+
+    # Pick the earliest Waiting appointment by token number
+    next_appt = (
+        Appointment.query.filter_by(doctor_id=doctor.id, date=today, status="Waiting")
+        .order_by(Appointment.token_number.asc())
+        .first()
+    )
+    if not next_appt:
+        flash("No patients waiting", "info")
+        return redirect_to_dashboard(current_user.role)
+
+    if not can_change(next_appt.status, "Called"):
+        flash("Cannot update this appointment to Called.", "danger")
+        return redirect_to_dashboard(current_user.role)
+
+    next_appt.status = "Called"
+    db.session.commit()
+    flash(f"Called token {next_appt.token_number} ({next_appt.patient.name}).", "success")
+    return redirect_to_dashboard(current_user.role)
+
+
+# Queue Control: Update an appointment status with server-side transition checks
+@app.route("/queue/update-status/<int:appointment_id>", methods=["POST"])
+@login_required
+def update_appointment_status(appointment_id):
+    if current_user.role not in ("doctor", "receptionist"):
+        flash("Access denied. You do not have permission to update queue status.", "danger")
+        return redirect_to_dashboard(current_user.role)
+
+    appointment = db.session.get(Appointment, appointment_id)
+    if not appointment:
+        flash("Appointment not found.", "danger")
+        return redirect_to_dashboard(current_user.role)
+
+    if not can_manage_doctor_queue(appointment.doctor_id):
+        flash("Access denied. You can only update your own appointments.", "danger")
+        return redirect_to_dashboard(current_user.role)
+
+    new_status = request.form.get("new_status", "").strip()
+    if not can_change(appointment.status, new_status):
+        flash(
+            f"Invalid status change from {appointment.status} to {new_status or 'empty'}.",
+            "danger",
+        )
+        return redirect_to_dashboard(current_user.role)
+
+    appointment.status = new_status
+    db.session.commit()
+    flash(f"Token {appointment.token_number} updated to {new_status}.", "success")
+    return redirect_to_dashboard(current_user.role)
+
+
 @app.route("/doctor")
 @role_required("doctor")
 def doctor_dashboard():
-    return render_template("doctor/dashboard.html")
+    doctor = current_user.doctor_profile
+    today = date.today()
+    appointments = []
+    current_patient = None
+
+    if doctor:
+        appointments = (
+            Appointment.query.filter_by(doctor_id=doctor.id, date=today)
+            .order_by(Appointment.token_number.asc())
+            .all()
+        )
+        current_patient = next(
+            (appt for appt in appointments if appt.status in ("Called", "In Consultation")),
+            None,
+        )
+
+    return render_template(
+        "doctor/dashboard.html",
+        doctor=doctor,
+        appointments=appointments,
+        current_patient=current_patient,
+        today_str=today.isoformat(),
+    )
 
 
 @app.route("/reception")

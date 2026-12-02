@@ -18,6 +18,21 @@ STATUS_BADGES = {
 # Statuses that represent patients still waiting or currently with the doctor
 ACTIVE_QUEUE_STATUSES = ("Waiting", "Called", "In Consultation")
 
+# Allowed server-side status transitions for appointments
+ALLOWED_TRANSITIONS = {
+    "Waiting": {"Called", "Skipped", "Cancelled"},
+    "Called": {"In Consultation", "Skipped", "Cancelled"},
+    "In Consultation": {"Completed"},
+    "Skipped": {"Waiting"},
+    "Completed": set(),
+    "Cancelled": set(),
+}
+
+
+def can_change(old_status, new_status):
+    """Return True if an appointment may transition from old_status to new_status."""
+    return new_status in ALLOWED_TRANSITIONS.get(old_status, set())
+
 
 def generate_token(doctor, appt_date):
     """
