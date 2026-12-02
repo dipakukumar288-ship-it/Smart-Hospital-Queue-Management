@@ -64,6 +64,23 @@ function initLiveQueuePage() {
     const waitingCountEl = document.getElementById("waiting-count");
     const queueListEl = document.getElementById("queue-list");
     const lastUpdatedEl = document.getElementById("last-updated");
+    const liveDotEl = document.getElementById("live-dot");
+
+    let lastServingText = nowServingEl.textContent.trim();
+
+    function animateServingToken(nextText) {
+        if (nextText === lastServingText) return;
+        lastServingText = nextText;
+        nowServingEl.classList.add("token-slide-out");
+        setTimeout(() => {
+            nowServingEl.textContent = nextText;
+            nowServingEl.classList.remove("token-slide-out");
+            nowServingEl.classList.add("token-slide-in");
+            requestAnimationFrame(() => {
+                nowServingEl.classList.remove("token-slide-in");
+            });
+        }, 180);
+    }
 
     async function pollQueue() {
         try {
@@ -76,8 +93,8 @@ function initLiveQueuePage() {
             // Hide reconnecting banner once fetch succeeds
             errorBanner.classList.add("d-none");
 
-            // Update Now Serving banner and waiting count
-            nowServingEl.textContent = data.now_serving || "No one yet";
+            // Update Now Serving banner with slide animation when token changes
+            animateServingToken(data.now_serving || "No one yet");
             waitingCountEl.textContent = `${data.waiting_count} waiting`;
 
             // Find the patient's active appointment token (or any matching token)
@@ -88,51 +105,62 @@ function initLiveQueuePage() {
 
             myTokenEl.textContent = myAnyItem ? myAnyItem.token : "--";
             myPositionEl.textContent = data.my_position !== null ? `#${data.my_position}` : "--";
-            myWaitEl.textContent = data.my_wait_minutes !== null ? `${data.my_wait_minutes} mins` : "--";
+            myWaitEl.textContent = data.my_wait_minutes !== null ? `${data.my_wait_minutes} min` : "--";
+
+            // Sort active rows above Completed, Cancelled, and Skipped rows
+            const activeRows = data.queue.filter((item) => !TERMINAL_STATUSES.includes(item.status));
+            const doneRows = data.queue.filter((item) => TERMINAL_STATUSES.includes(item.status));
+            const sortedQueue = [...activeRows, ...doneRows];
 
             // Render the queue list without exposing any other patient's name
             queueListEl.innerHTML = "";
-            if (data.queue.length === 0) {
+            if (sortedQueue.length === 0) {
                 const emptyLi = document.createElement("li");
-                emptyLi.className = "list-group-item text-muted text-center py-3";
+                emptyLi.className = "list-group-item text-muted text-center py-4";
                 emptyLi.textContent = "No appointments in the queue for this date yet.";
                 queueListEl.appendChild(emptyLi);
             } else {
-                data.queue.forEach((item) => {
+                sortedQueue.forEach((item) => {
                     const li = document.createElement("li");
-                    li.className = "list-group-item d-flex justify-content-between align-items-center";
+                    li.className = "list-group-item d-flex justify-content-between align-items-center py-3";
                     if (item.is_mine) {
-                        li.classList.add("list-group-item-primary", "fw-semibold");
+                        li.classList.add("queue-row-mine", "fw-semibold");
+                    }
+                    if (TERMINAL_STATUSES.includes(item.status)) {
+                        li.classList.add("queue-row-done");
                     }
 
                     const leftWrap = document.createElement("div");
                     leftWrap.className = "d-flex align-items-center gap-2";
 
                     const tokenSpan = document.createElement("span");
-                    tokenSpan.className = "fs-5 fw-bold";
+                    tokenSpan.className = "token-text fs-5 fw-bold";
                     tokenSpan.textContent = item.token;
                     leftWrap.appendChild(tokenSpan);
 
                     if (item.is_mine) {
                         const youBadge = document.createElement("span");
-                        youBadge.className = "badge bg-dark";
+                        youBadge.className = "you-pill";
                         youBadge.textContent = "You";
                         leftWrap.appendChild(youBadge);
                     }
 
-                    const statusBadge = document.createElement("span");
-                    statusBadge.className = getBadgeClasses(item.status);
-                    statusBadge.textContent = item.status;
+                    const badgeWrap = document.createElement("div");
+                    badgeWrap.innerHTML = statusBadgeHTML(item.status);
 
                     li.appendChild(leftWrap);
-                    li.appendChild(statusBadge);
+                    li.appendChild(badgeWrap.firstElementChild);
                     queueListEl.appendChild(li);
                 });
             }
 
             lastUpdatedEl.textContent = `Last updated: ${formatTimeNow()}`;
+            if (liveDotEl) {
+                liveDotEl.classList.add("blink");
+                setTimeout(() => liveDotEl.classList.remove("blink"), 200);
+            }
         } catch (err) {
-            // Show quiet error banner and keep polling every 5 seconds
+            // Show quiet error badge and keep polling every 5 seconds
             errorBanner.textContent = "Reconnecting...";
             errorBanner.classList.remove("d-none");
         }
@@ -143,7 +171,7 @@ function initLiveQueuePage() {
     setInterval(pollQueue, 5000);
 }
 
-// Initialize polling on the /appointment/<id> confirmation page
+// Initialize polling on the /appointment/<id> boarding pass page
 function initAppointmentTracker() {
     const tracker = document.getElementById("appointment-tracker");
     if (!tracker) return;
@@ -152,16 +180,87 @@ function initAppointmentTracker() {
     const roomNo = tracker.dataset.roomNo;
     const initialStatus = tracker.dataset.status;
 
-    // If the appointment is already finished/cancelled/skipped, no need to poll
-    if (TERMINAL_STATUSES.includes(initialStatus)) return;
-
+    const boardingCardEl = document.getElementById("boarding-pass-card");
     const statusBadgeEl = document.getElementById("appt-status-badge");
     const patientsAheadEl = document.getElementById("appt-patients-ahead");
     const estimatedWaitEl = document.getElementById("appt-estimated-wait");
     const nowServingEl = document.getElementById("appt-now-serving");
     const calledAlertEl = document.getElementById("called-alert");
+    const stateNoteEl = document.getElementById("state-note");
+    const dotsEl = document.getElementById("position-dots");
 
+    let hasVibrated = false;
     let timerId = null;
+
+    const stateClasses = [
+        "ticket-called",
+        "ticket-inconsultation",
+        "ticket-completed",
+        "ticket-cancelled",
+        "ticket-skipped",
+    ];
+
+    function renderPositionDots(aheadCount) {
+        if (!dotsEl) return;
+        dotsEl.innerHTML = "";
+        const cappedAhead = Math.min(Math.max(0, aheadCount), 20);
+        for (let i = 0; i < cappedAhead; i++) {
+            const dot = document.createElement("span");
+            dot.className = "position-dot";
+            dotsEl.appendChild(dot);
+        }
+        const meDot = document.createElement("span");
+        meDot.className = "position-dot position-dot-me";
+        meDot.title = "You";
+        dotsEl.appendChild(meDot);
+    }
+
+    function applyTicketState(status) {
+        if (boardingCardEl) {
+            boardingCardEl.classList.remove(...stateClasses);
+        }
+
+        if (status === "Called") {
+            if (boardingCardEl) boardingCardEl.classList.add("ticket-called");
+            if (calledAlertEl) calledAlertEl.classList.remove("d-none");
+            if (stateNoteEl) stateNoteEl.classList.add("d-none");
+            if (!hasVibrated && navigator.vibrate) {
+                navigator.vibrate([200, 100, 200]);
+                hasVibrated = true;
+            }
+            return;
+        }
+
+        if (calledAlertEl) calledAlertEl.classList.add("d-none");
+        if (!stateNoteEl) return;
+
+        stateNoteEl.className = "alert mb-3";
+        if (status === "In Consultation") {
+            if (boardingCardEl) boardingCardEl.classList.add("ticket-inconsultation");
+            stateNoteEl.classList.add("alert-info");
+            stateNoteEl.textContent = "In consultation";
+        } else if (status === "Completed") {
+            if (boardingCardEl) boardingCardEl.classList.add("ticket-completed");
+            stateNoteEl.classList.add("alert-success");
+            stateNoteEl.textContent = "Visit completed";
+        } else if (status === "Cancelled") {
+            if (boardingCardEl) boardingCardEl.classList.add("ticket-cancelled");
+            stateNoteEl.classList.add("alert-secondary");
+            stateNoteEl.textContent = "This appointment was cancelled";
+        } else if (status === "Skipped") {
+            if (boardingCardEl) boardingCardEl.classList.add("ticket-skipped");
+            stateNoteEl.classList.add("alert-danger");
+            stateNoteEl.textContent = "Token skipped — please speak to reception";
+        } else {
+            stateNoteEl.classList.add("d-none");
+        }
+    }
+
+    // Apply initial takeover/vibrate if already Called on load
+    applyTicketState(initialStatus);
+
+    // If the appointment is already finished/cancelled/skipped, no need to poll
+    if (TERMINAL_STATUSES.includes(initialStatus)) return;
 
     async function pollStatus() {
         try {
@@ -169,18 +268,15 @@ function initAppointmentTracker() {
             if (!response.ok) return;
             const data = await response.json();
 
-            statusBadgeEl.className = getBadgeClasses(data.status, "fs-6");
-            statusBadgeEl.textContent = data.status;
-            patientsAheadEl.textContent = data.patients_ahead;
-            estimatedWaitEl.textContent = `${data.estimated_minutes} minutes`;
-            nowServingEl.textContent = data.now_serving || "No one yet";
+            const meta = STATUS_BADGE_META[data.status] || { cls: "status-cancelled", icon: "fa-circle-info" };
+            statusBadgeEl.className = `status-badge ${meta.cls}`;
+            statusBadgeEl.innerHTML = `<i class="fa-solid ${meta.icon}" aria-hidden="true"></i><span>${escapeHTML(data.status)}</span>`;
 
-            if (data.status === "Called") {
-                calledAlertEl.textContent = `Your turn! Please go to Room ${roomNo}.`;
-                calledAlertEl.classList.remove("d-none");
-            } else {
-                calledAlertEl.classList.add("d-none");
-            }
+            patientsAheadEl.textContent = data.patients_ahead;
+            estimatedWaitEl.textContent = `about ${data.estimated_minutes} min`;
+            nowServingEl.textContent = data.now_serving || "No one yet";
+            renderPositionDots(data.patients_ahead);
+            applyTicketState(data.status);
 
             // Stop polling once the appointment reaches a terminal status
             if (TERMINAL_STATUSES.includes(data.status) && timerId !== null) {
@@ -364,10 +460,80 @@ function initDoubleSubmitProtection() {
     });
 }
 
+// Cycle static demo tokens on the home page every 3 seconds
+function initHeroDemoCycle() {
+    const tokenEl = document.getElementById("demo-serving-token");
+    if (!tokenEl) return;
+
+    const tokens = ["A012", "A013", "B004", "C009"];
+    let index = 0;
+
+    setInterval(() => {
+        index = (index + 1) % tokens.length;
+        tokenEl.classList.add("demo-token-fade");
+        setTimeout(() => {
+            tokenEl.textContent = tokens[index];
+            tokenEl.classList.remove("demo-token-fade");
+        }, 200);
+    }, 3000);
+}
+
+// Show/hide password toggle and demo-account quick fill chips on auth pages
+function initAuthHelpers() {
+    document.querySelectorAll(".toggle-password").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            const input = document.getElementById(btn.dataset.target);
+            if (!input) return;
+            const isHidden = input.type === "password";
+            input.type = isHidden ? "text" : "password";
+            const icon = btn.querySelector("i");
+            if (icon) {
+                icon.className = isHidden ? "fa-solid fa-eye-slash" : "fa-solid fa-eye";
+            }
+            btn.setAttribute("aria-label", isHidden ? "Hide password" : "Show password");
+        });
+    });
+
+    document.querySelectorAll(".demo-chip").forEach((chip) => {
+        chip.addEventListener("click", () => {
+            const emailInput = document.getElementById("email");
+            const passwordInput = document.getElementById("password");
+            if (emailInput) emailInput.value = chip.dataset.email || "";
+            if (passwordInput) passwordInput.value = chip.dataset.password || "";
+        });
+    });
+}
+
+// Today / Tomorrow quick date buttons on the booking page
+function initBookingQuickDates() {
+    const dateInput = document.getElementById("date");
+    const buttons = document.querySelectorAll(".quick-date-btn");
+    if (!dateInput || buttons.length === 0) return;
+
+    buttons.forEach((btn) => {
+        btn.addEventListener("click", () => {
+            const baseStr = btn.dataset.baseDate || dateInput.min;
+            if (!baseStr) return;
+            const parts = baseStr.split("-").map(Number);
+            const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+            if (btn.dataset.quickDate === "tomorrow") {
+                dt.setDate(dt.getDate() + 1);
+            }
+            const y = dt.getFullYear();
+            const m = String(dt.getMonth() + 1).padStart(2, "0");
+            const d = String(dt.getDate()).padStart(2, "0");
+            dateInput.value = `${y}-${m}-${d}`;
+        });
+    });
+}
+
 document.addEventListener("DOMContentLoaded", () => {
     initFlashToasts();
     initConfirmDialogs();
     initDoubleSubmitProtection();
+    initHeroDemoCycle();
+    initAuthHelpers();
+    initBookingQuickDates();
     initLiveQueuePage();
     initAppointmentTracker();
     initAdminDashboard();

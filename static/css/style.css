@@ -326,3 +326,311 @@ a:hover {
         scroll-behavior: auto !important;
     }
 }
+
+/* ============================================================
+   UI PART 2: Patient-Facing Screens
+   ============================================================ */
+
+/* Home Hero & Demo Card */
+.hero-surface {
+    background: linear-gradient(135deg, #FFFFFF 0%, var(--brand-soft) 100%);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: 32px 24px;
+}
+
+@media (min-width: 992px) {
+    .hero-surface {
+        padding: 48px;
+    }
+}
+
+.demo-token-display {
+    font-size: 48px;
+    line-height: 1.1;
+    color: var(--brand);
+    transition: opacity 200ms ease, transform 200ms ease;
+}
+
+.demo-token-fade {
+    opacity: 0;
+    transform: translateY(-4px);
+}
+
+.stats-strip {
+    background-color: var(--card);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: 16px 24px;
+}
+
+/* Split Auth Layout (Login & Register) */
+.auth-brand-panel {
+    background: linear-gradient(155deg, var(--brand) 0%, var(--brand-dark) 100%);
+    color: #FFFFFF;
+    border-radius: var(--radius);
+    padding: 32px;
+    box-shadow: var(--shadow);
+}
+
+.auth-brand-panel h2,
+.auth-brand-panel p {
+    color: #FFFFFF;
+}
+
+.auth-brand-panel .auth-tagline {
+    color: rgba(255, 255, 255, 0.85);
+}
+
+.demo-chip {
+    border: 1px solid #CBD5E1;
+    background-color: var(--card);
+    color: var(--ink);
+    border-radius: 999px;
+    padding: 8px 12px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    min-height: 44px;
+    transition: background-color 180ms ease, border-color 180ms ease;
+}
+
+.demo-chip:hover {
+    background-color: var(--brand-soft);
+    border-color: var(--brand);
+    color: var(--brand-dark);
+}
+
+/* Specialization Filter Chips */
+.filter-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.filter-chip {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 8px 16px;
+    border-radius: 999px;
+    background-color: var(--card);
+    color: var(--ink);
+    border: 1px solid #CBD5E1;
+    text-decoration: none;
+    font-weight: 600;
+    font-size: 0.9rem;
+    transition: background-color 180ms ease, color 180ms ease, border-color 180ms ease;
+}
+
+.filter-chip:hover {
+    background-color: var(--brand-soft);
+    border-color: var(--brand);
+    color: var(--brand-dark);
+}
+
+.filter-chip.active {
+    background-color: var(--brand);
+    border-color: var(--brand);
+    color: #FFFFFF;
+}
+
+/* Doctor Initials Avatar */
+.doctor-avatar {
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    color: #FFFFFF;
+    font-family: 'Plus Jakarta Sans', sans-serif;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+/* Boarding Pass Token Card */
+.boarding-pass {
+    background-color: var(--card);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    overflow: hidden;
+    transition: background 220ms ease, color 220ms ease;
+}
+
+.boarding-pass-top {
+    padding: 24px;
+}
+
+.boarding-pass-bottom {
+    padding: 24px;
+}
+
+.ticket-token-hero {
+    font-size: 72px;
+    line-height: 1;
+    color: var(--brand);
+}
+
+@media (min-width: 768px) {
+    .ticket-token-hero {
+        font-size: 96px;
+    }
+}
+
+/* Dotted Tear Line with Half-Circle Side Notches */
+.ticket-tear-line {
+    position: relative;
+    height: 24px;
+    display: flex;
+    align-items: center;
+    padding: 0 24px;
+    background:
+        radial-gradient(circle at 0 50%, var(--bg) 12px, transparent 13px) left center / 16px 24px no-repeat,
+        radial-gradient(circle at 100% 50%, var(--bg) 12px, transparent 13px) right center / 16px 24px no-repeat;
+}
+
+.ticket-tear-line::after {
+    content: "";
+    width: 100%;
+    border-top: 2px dashed #CBD5E1;
+}
+
+.ticket-stat-box {
+    background-color: var(--bg);
+    border-radius: var(--radius-sm);
+    padding: 16px;
+    text-align: center;
+}
+
+/* Position Tracker Dots */
+.position-dots {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.position-dot {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background-color: #CBD5E1;
+    transition: transform 200ms ease, background-color 200ms ease;
+}
+
+.position-dot-me {
+    width: 16px;
+    height: 16px;
+    background-color: var(--brand);
+    box-shadow: 0 0 0 4px var(--brand-soft);
+}
+
+/* Boarding Pass State Takeovers */
+.boarding-pass.ticket-called {
+    background: linear-gradient(155deg, #16A34A 0%, #15803D 100%);
+    color: #FFFFFF;
+}
+
+.boarding-pass.ticket-called .text-muted,
+.boarding-pass.ticket-called .ticket-token-hero {
+    color: #FFFFFF !important;
+}
+
+.boarding-pass.ticket-called .ticket-stat-box {
+    background-color: rgba(255, 255, 255, 0.16);
+    color: #FFFFFF;
+}
+
+.boarding-pass.ticket-called .ticket-tear-line::after {
+    border-top-color: rgba(255, 255, 255, 0.45);
+}
+
+.boarding-pass.ticket-called .takeover-banner {
+    background-color: rgba(255, 255, 255, 0.16);
+    border-radius: var(--radius-sm);
+    padding: 16px;
+    animation: calledPulse 240ms ease-in-out 3;
+}
+
+@keyframes calledPulse {
+    0%, 100% {
+        transform: scale(1);
+    }
+    50% {
+        transform: scale(1.02);
+    }
+}
+
+.boarding-pass.ticket-inconsultation {
+    border-top: 4px solid #0891B2;
+}
+
+.boarding-pass.ticket-completed {
+    border-top: 4px solid #16A34A;
+}
+
+.boarding-pass.ticket-cancelled {
+    border-top: 4px solid #64748B;
+}
+
+.boarding-pass.ticket-skipped {
+    border-top: 4px solid #DC2626;
+}
+
+/* Live Queue Banner & Transitions */
+.now-serving-banner {
+    background: linear-gradient(135deg, var(--brand) 0%, var(--brand-dark) 100%);
+    color: #FFFFFF;
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+}
+
+.now-serving-token-lg {
+    font-size: 72px;
+    line-height: 1.05;
+    display: inline-block;
+    transition: transform 200ms ease, opacity 200ms ease;
+}
+
+.token-slide-out {
+    opacity: 0;
+    transform: translateY(-16px);
+}
+
+.token-slide-in {
+    opacity: 0;
+    transform: translateY(16px);
+}
+
+.queue-row-mine {
+    background-color: var(--brand-soft) !important;
+}
+
+.queue-row-done {
+    opacity: 0.5;
+}
+
+.you-pill {
+    background-color: var(--brand);
+    color: #FFFFFF;
+    border-radius: 999px;
+    padding: 4px 12px;
+    font-size: 0.75rem;
+    font-weight: 700;
+}
+
+.live-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background-color: #16A34A;
+    display: inline-block;
+    transition: opacity 200ms ease, transform 200ms ease;
+}
+
+.live-dot.blink {
+    opacity: 0.25;
+    transform: scale(1.4);
+}
+
