@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+
+{% block title %}Smart Hospital - Home{% endblock %}
+
+{% block content %}
+<!-- Simple Hero Section -->
+<section class="py-5 text-center bg-light rounded-3 border">
+    <div class="container py-4">
+        <h1 class="display-5 fw-bold mb-3">Smart Hospital Queue Management</h1>
+        <p class="lead text-muted mb-4">
+            Book digital tokens and follow live queue tracking from anywhere to reduce hospital waiting times.
+        </p>
+        <div class="d-flex justify-content-center gap-3">
+            <a href="{{ url_for('login') }}" class="btn btn-primary btn-lg px-4">
+                <i class="fa-solid fa-right-to-bracket me-2"></i>Login
+            </a>
+            <a href="{{ url_for('register') }}" class="btn btn-outline-primary btn-lg px-4">
+                <i class="fa-solid fa-user-plus me-2"></i>Register
+            </a>
+        </div>
+    </div>
+</section>
+{% endblock %}
