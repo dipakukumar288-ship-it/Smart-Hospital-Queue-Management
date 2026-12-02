@@ -4,8 +4,9 @@ Phase 5+: Token generation, wait estimate, status transitions, and admin stats.
 """
 
 from datetime import datetime
+from sqlalchemy.exc import IntegrityError
 
-from models.database import Appointment, Doctor
+from models.database import Appointment, Doctor, db
 
 # Bootstrap badge colors for each appointment status
 STATUS_BADGES = {
@@ -76,6 +77,71 @@ def generate_token(doctor, appt_date):
     ).count()
     next_number = total_for_day + 1
     return f"{doctor.prefix}{next_number:03d}"
+
+
+def doctor_booked_count(doctor, appt_date):
+    """Return count of non-cancelled appointments for doctor on appt_date."""
+    if not doctor:
+        return 0
+    return Appointment.query.filter(
+        Appointment.doctor_id == doctor.id,
+        Appointment.date == appt_date,
+        Appointment.status != "Cancelled",
+    ).count()
+
+
+def doctor_slots_left(doctor, appt_date):
+    """Return remaining daily slots for doctor on appt_date, or None if unlimited."""
+    if not doctor or doctor.max_patients_per_day is None:
+        return None
+    return max(0, doctor.max_patients_per_day - doctor_booked_count(doctor, appt_date))
+
+
+def format_doctor_title(doctor):
+    """Ensure doctor's display name starts with 'Dr. ' without duplicating it."""
+    name = doctor.user.name.strip()
+    return name if name.lower().startswith("dr.") else f"Dr. {name}"
+
+
+def create_appointment(**fields):
+    """
+    Generate a token with generate_token(), insert Appointment, and commit.
+    On IntegrityError (token collision), roll back and retry up to 3 times.
+    """
+    doctor = fields.pop("doctor", None)
+    doctor_id = fields.get("doctor_id")
+    appt_date = fields.get("date")
+    if doctor is None and doctor_id is not None:
+        doctor = db.session.get(Doctor, doctor_id)
+    if doctor is None or appt_date is None:
+        raise ValueError("create_appointment requires a doctor and date.")
+    fields["doctor_id"] = doctor.id
+
+    last_error = None
+    for attempt in range(4):
+        token = generate_token(doctor, appt_date)
+        if attempt > 0:
+            while Appointment.query.filter_by(
+                doctor_id=doctor.id,
+                date=appt_date,
+                token_number=token,
+            ).first():
+                suffix = token[len(doctor.prefix):]
+                num = int(suffix) + 1 if suffix.isdigit() else 1
+                token = f"{doctor.prefix}{num:03d}"
+
+        appt_data = dict(fields)
+        appt_data["token_number"] = token
+        appointment = Appointment(**appt_data)
+        try:
+            db.session.add(appointment)
+            db.session.commit()
+            return appointment
+        except IntegrityError as exc:
+            db.session.rollback()
+            last_error = exc
+
+    raise last_error
 
 
 def estimate_wait(appointment):

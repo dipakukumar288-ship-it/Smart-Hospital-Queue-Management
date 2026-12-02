@@ -5,6 +5,7 @@ for Smart Hospital Queue Management System.
 
 from datetime import datetime
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 from utils import normalize_department
 
@@ -89,3 +90,19 @@ def ensure_schema(db):
 
     if changed:
         db.session.commit()
+
+    # Ensure unique index on appointment (doctor_id, date, token_number)
+    try:
+        db.session.execute(
+            text(
+                'CREATE UNIQUE INDEX IF NOT EXISTS "ix_appointment_doctor_date_token" '
+                'ON "appointment" ("doctor_id", "date", "token_number")'
+            )
+        )
+        db.session.commit()
+    except (IntegrityError, OperationalError) as exc:
+        db.session.rollback()
+        print(
+            "[migrate] Warning: skipped unique index on appointment "
+            f"(doctor_id, date, token_number): {exc}"
+        )

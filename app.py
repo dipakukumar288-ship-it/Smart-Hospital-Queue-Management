@@ -26,12 +26,27 @@ from utils import (
     STANDARD_DEPARTMENTS,
     STATUS_BADGES,
     can_change,
+    create_appointment,
+    doctor_booked_count,
+    doctor_slots_left,
     estimate_wait,
+    format_doctor_title,
     generate_token,
     get_admin_stats,
     get_live_doctors_stats,
     normalize_department,
 )
+
+
+def check_doctor_capacity_error(doctor, appt_date):
+    """Return an error flash string if doctor has 0 slots left on appt_date, else None."""
+    slots_left = doctor_slots_left(doctor, appt_date)
+    if slots_left is not None and slots_left <= 0:
+        return (
+            f"{format_doctor_title(doctor)} is fully booked for {appt_date.isoformat()}. "
+            "Please choose another doctor or date."
+        )
+    return None
 
 # Create the Flask application instance
 app = Flask(__name__)
@@ -324,6 +339,7 @@ def opd():
         .all()
     )
     waiting_counts = {doc_id: count for doc_id, count in waiting_rows}
+    slots_left_map = {doc.id: doctor_slots_left(doc, today) for doc in doctors_list}
 
     return render_template(
         "opd.html",
@@ -331,6 +347,7 @@ def opd():
         selected_dept=selected_dept,
         doctors_by_dept=doctors_by_dept,
         waiting_counts=waiting_counts,
+        slots_left_map=slots_left_map,
         has_is_paused=hasattr(Doctor, "is_paused"),
     )
 
@@ -388,11 +405,14 @@ def doctors():
         query = query.filter(Doctor.specialization == selected_spec)
 
     doctors_list = query.order_by(Doctor.prefix.asc()).all()
+    today = date.today()
+    slots_left_map = {doc.id: doctor_slots_left(doc, today) for doc in doctors_list}
     return render_template(
         "doctors.html",
         doctors=doctors_list,
         specializations=specializations,
         selected_spec=selected_spec,
+        slots_left_map=slots_left_map,
     )
 
 
@@ -438,21 +458,22 @@ def book_appointment(doctor_id):
             flash("You already have an appointment with this doctor on that date.", "danger")
             return render_template("book.html", doctor=doctor, today_str=today_str)
 
-        # Generate the next token and save the appointment
-        token = generate_token(doctor, appt_date)
-        appointment = Appointment(
+        full_error = check_doctor_capacity_error(doctor, appt_date)
+        if full_error:
+            flash(full_error, "danger")
+            return render_template("book.html", doctor=doctor, today_str=today_str)
+
+        # Generate the next token safely and save the appointment
+        appointment = create_appointment(
             patient_id=current_user.id,
-            doctor_id=doctor.id,
+            doctor=doctor,
             date=appt_date,
-            token_number=token,
             status="Waiting",
             department=doctor.specialization,
             symptoms=symptoms or None,
         )
-        db.session.add(appointment)
-        db.session.commit()
 
-        flash(f"Appointment booked! Your token is {token}.", "success")
+        flash(f"Appointment booked! Your token is {appointment.token_number}.", "success")
         return redirect(url_for("appointment_detail", appointment_id=appointment.id))
 
     return render_template("book.html", doctor=doctor, today_str=today_str)
@@ -809,6 +830,30 @@ def toggle_auto_call():
     return redirect(url_for("doctor_dashboard"))
 
 
+# Doctor-only: Set own daily patient limit (1 to 200)
+@app.route("/doctor/set-daily-limit", methods=["POST"])
+@role_required("doctor")
+def set_doctor_daily_limit():
+    doctor = current_user.doctor_profile
+    if not doctor:
+        flash("Doctor profile not found.", "danger")
+        return redirect(url_for("doctor_dashboard"))
+
+    raw_limit = request.form.get("max_patients_per_day", "").strip()
+    try:
+        daily_limit = int(raw_limit)
+        if daily_limit < 1 or daily_limit > 200:
+            raise ValueError
+    except ValueError:
+        flash("Daily patient limit must be between 1 and 200.", "danger")
+        return redirect(url_for("doctor_dashboard"))
+
+    doctor.max_patients_per_day = daily_limit
+    db.session.commit()
+    flash(f"Daily patient limit set to {daily_limit}.", "success")
+    return redirect(url_for("doctor_dashboard"))
+
+
 # Doctor-only: Set consultation time limit on a Called or In Consultation appointment
 @app.route("/queue/set-limit/<int:appointment_id>", methods=["POST"])
 @login_required
@@ -921,6 +966,8 @@ def doctor_dashboard():
         "estimated_finish": estimated_finish,
     }
 
+    booked_today = doctor_booked_count(doctor, today) if doctor else 0
+
     return render_template(
         "doctor/dashboard.html",
         doctor=doctor,
@@ -929,6 +976,7 @@ def doctor_dashboard():
         queue_summary=queue_summary,
         next_up=next_up,
         skipped_appts=skipped_appts,
+        booked_today=booked_today,
         today_str=today.isoformat(),
     )
 
@@ -984,8 +1032,27 @@ def add_walkin():
         flash("Selected doctor is unavailable.", "danger")
         return redirect(url_for("receptionist_dashboard"))
 
-    # Reuse existing patient account by phone, or create a new walk-in patient user
+    today = date.today()
     patient = User.query.filter_by(phone=phone, role="patient").first()
+
+    # Block if an existing patient already has an active booking with this doctor today
+    if patient:
+        active_booking = Appointment.query.filter(
+            Appointment.patient_id == patient.id,
+            Appointment.doctor_id == doctor.id,
+            Appointment.date == today,
+            Appointment.status.in_(ACTIVE_QUEUE_STATUSES),
+        ).first()
+        if active_booking:
+            flash("This patient already has an active booking with that doctor today.", "danger")
+            return redirect(url_for("receptionist_dashboard"))
+
+    full_error = check_doctor_capacity_error(doctor, today)
+    if full_error:
+        flash(full_error, "danger")
+        return redirect(url_for("receptionist_dashboard"))
+
+    # Create walk-in patient account only after capacity and duplicate checks pass
     if not patient:
         patient = User(
             name=name,
@@ -995,33 +1062,17 @@ def add_walkin():
         )
         patient.set_password(secrets.token_urlsafe(12))
         db.session.add(patient)
-        db.session.flush()
+        db.session.commit()
 
-    today = date.today()
-
-    # Block if this patient already has an active booking with this doctor today
-    active_booking = Appointment.query.filter(
-        Appointment.patient_id == patient.id,
-        Appointment.doctor_id == doctor.id,
-        Appointment.date == today,
-        Appointment.status.in_(ACTIVE_QUEUE_STATUSES),
-    ).first()
-    if active_booking:
-        flash("This patient already has an active booking with that doctor today.", "danger")
-        return redirect(url_for("receptionist_dashboard"))
-
-    token = generate_token(doctor, today)
-    appt = Appointment(
+    appt = create_appointment(
         patient_id=patient.id,
-        doctor_id=doctor.id,
+        doctor=doctor,
         date=today,
-        token_number=token,
         status="Waiting",
+        department=doctor.specialization,
     )
-    db.session.add(appt)
-    db.session.commit()
 
-    flash(f"Walk-in added: {token}", "success")
+    flash(f"Walk-in added: {appt.token_number}", "success")
     return redirect(url_for("receptionist_dashboard"))
 
 
@@ -1035,6 +1086,7 @@ def admin_dashboard():
     doctors_list = Doctor.query.join(User).order_by(Doctor.prefix.asc()).all()
     active_doctors = [doc for doc in doctors_list if doc.is_active]
     waiting_counts = {item["doctor_id"]: item["waiting_count"] for item in live_doctors["doctors"]}
+    booked_counts = {doc.id: doctor_booked_count(doc, today) for doc in doctors_list}
     users_list = User.query.order_by(User.id.asc()).all()
 
     # Pending and recent history of ConsultRequests
@@ -1126,6 +1178,7 @@ def admin_dashboard():
         doctors=doctors_list,
         active_doctors=active_doctors,
         waiting_counts=waiting_counts,
+        booked_counts=booked_counts,
         department_options=get_all_departments(),
         users=users_list,
         pending_requests=pending_requests,
@@ -1194,24 +1247,25 @@ def admin_assign_request(req_id):
         flash("This patient already has an active booking with that doctor on that date.", "danger")
         return redirect(url_for("admin_dashboard") + "#tab-requests")
 
-    token = generate_token(doctor, appt_date)
-    new_appt = Appointment(
+    full_error = check_doctor_capacity_error(doctor, appt_date)
+    if full_error:
+        flash(full_error, "danger")
+        return redirect(url_for("admin_dashboard") + "#tab-requests")
+
+    new_appt = create_appointment(
         patient_id=consult_req.patient_id,
-        doctor_id=doctor.id,
+        doctor=doctor,
         date=appt_date,
-        token_number=token,
         status="Waiting",
         department=consult_req.department,
         symptoms=consult_req.symptoms,
     )
-    db.session.add(new_appt)
-    db.session.flush()
 
     consult_req.status = "Assigned"
     consult_req.appointment_id = new_appt.id
     db.session.commit()
 
-    flash(f"Assigned token {token} to {consult_req.patient.name}.", "success")
+    flash(f"Assigned token {new_appt.token_number} to {consult_req.patient.name}.", "success")
     return redirect(url_for("admin_dashboard") + "#tab-requests")
 
 
@@ -1274,23 +1328,24 @@ def admin_reassign_appointment(appointment_id):
         flash("Patient already has an active booking with the selected doctor on that date.", "danger")
         return redirect(url_for("admin_dashboard") + "#tab-patients")
 
-    old_token = old_appt.token_number
-    old_appt.status = "Cancelled"
+    full_error = check_doctor_capacity_error(new_doctor, old_appt.date)
+    if full_error:
+        flash(full_error, "danger")
+        return redirect(url_for("admin_dashboard") + "#tab-patients")
 
-    new_token = generate_token(new_doctor, old_appt.date)
-    new_appt = Appointment(
+    old_token = old_appt.token_number
+    new_appt = create_appointment(
         patient_id=old_appt.patient_id,
-        doctor_id=new_doctor.id,
+        doctor=new_doctor,
         date=old_appt.date,
-        token_number=new_token,
         status="Waiting",
         department=old_appt.department or new_doctor.specialization,
         symptoms=old_appt.symptoms,
     )
-    db.session.add(new_appt)
+    old_appt.status = "Cancelled"
     db.session.commit()
 
-    flash(f"Moved {old_token} to {new_token}.", "success")
+    flash(f"Moved {old_token} to {new_appt.token_number}.", "success")
     return redirect(url_for("admin_dashboard") + "#tab-patients")
 
 
@@ -1308,6 +1363,7 @@ def admin_add_doctor():
     room_no = request.form.get("room_no", "").strip()
     prefix = request.form.get("prefix", "").strip()
     avg_minutes_raw = request.form.get("avg_consult_minutes", "").strip()
+    max_patients_raw = request.form.get("max_patients_per_day", "").strip() or "30"
 
     if not name or not email or not password or not specialization or not room_no or not prefix or not avg_minutes_raw:
         flash("Please fill in all required doctor fields.", "danger")
@@ -1332,6 +1388,14 @@ def admin_add_doctor():
             raise ValueError
     except ValueError:
         flash("Average consultation minutes must be between 1 and 60.", "danger")
+        return redirect(url_for("admin_dashboard"))
+
+    try:
+        max_patients_per_day = int(max_patients_raw)
+        if max_patients_per_day < 1 or max_patients_per_day > 200:
+            raise ValueError
+    except ValueError:
+        flash("Max patients per day must be between 1 and 200.", "danger")
         return redirect(url_for("admin_dashboard"))
 
     if User.query.filter_by(email=email).first():
@@ -1359,6 +1423,7 @@ def admin_add_doctor():
         avg_consult_minutes=avg_consult_minutes,
         prefix=prefix,
         is_active=True,
+        max_patients_per_day=max_patients_per_day,
     )
     db.session.add(doc_profile)
     db.session.commit()

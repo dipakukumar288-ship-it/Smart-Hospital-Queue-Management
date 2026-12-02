@@ -55,6 +55,8 @@ class Doctor(db.Model):
     is_paused = db.Column(db.Boolean, nullable=False, default=False)
     # Automatically call the next Waiting patient after completing a consultation
     auto_call_next = db.Column(db.Boolean, nullable=False, default=False)
+    # Daily patient cap (None means unlimited)
+    max_patients_per_day = db.Column(db.Integer, nullable=True, default=30)
 
     # Link back to User so doctor.user.name works easily
     user = db.relationship("User", backref=db.backref("doctor_profile", uselist=False))
@@ -67,6 +69,15 @@ class Appointment(db.Model):
     """Stores patient appointments and queue status."""
 
     __tablename__ = "appointment"
+    __table_args__ = (
+        db.Index(
+            "ix_appointment_doctor_date_token",
+            "doctor_id",
+            "date",
+            "token_number",
+            unique=True,
+        ),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     patient_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)

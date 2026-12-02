@@ -86,16 +86,36 @@
                                     <li class="mb-2">
                                         <i class="fa-solid fa-clock me-2" aria-hidden="true"></i>~{{ doc.avg_consult_minutes }} min per patient
                                     </li>
-                                    <li>
+                                    <li class="mb-2">
                                         <i class="fa-solid fa-users me-2" aria-hidden="true"></i><strong class="token-text">{{ wait_count }}</strong> waiting today
                                     </li>
+                                    {% set slots_left = slots_left_map.get(doc.id) %}
+                                    {% if slots_left is not none %}
+                                        <li>
+                                            {% if slots_left == 0 %}
+                                                <span class="status-badge status-skipped">
+                                                    <i class="fa-solid fa-ban" aria-hidden="true"></i>
+                                                    <span>Fully booked</span>
+                                                </span>
+                                            {% else %}
+                                                <i class="fa-solid fa-calendar-check me-2" aria-hidden="true"></i><strong class="token-text">{{ slots_left }}</strong> slots left
+                                            {% endif %}
+                                        </li>
+                                    {% endif %}
                                 </ul>
 
                                 <div class="d-flex gap-2 mt-auto">
-                                    <a href="{{ url_for('book_appointment', doctor_id=doc.id) }}" class="btn btn-primary flex-grow-1">
-                                        <i class="fa-solid fa-ticket" aria-hidden="true"></i>
-                                        <span>Book</span>
-                                    </a>
+                                    {% if slots_left is not none and slots_left == 0 %}
+                                        <button type="button" class="btn btn-outline-secondary flex-grow-1" disabled>
+                                            <i class="fa-solid fa-ticket" aria-hidden="true"></i>
+                                            <span>Book</span>
+                                        </button>
+                                    {% else %}
+                                        <a href="{{ url_for('book_appointment', doctor_id=doc.id) }}" class="btn btn-primary flex-grow-1">
+                                            <i class="fa-solid fa-ticket" aria-hidden="true"></i>
+                                            <span>Book</span>
+                                        </a>
+                                    {% endif %}
                                     <a href="{{ url_for('live_queue', doctor_id=doc.id) }}" class="btn btn-outline-primary flex-grow-1">
                                         <i class="fa-solid fa-tv" aria-hidden="true"></i>
                                         <span>Live queue</span>

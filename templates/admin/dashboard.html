@@ -628,6 +628,7 @@
                                     <th>Specialization</th>
                                     <th>Room</th>
                                     <th>Avg Minutes</th>
+                                    <th>Daily Limit</th>
                                     <th>Status</th>
                                     <th>Action</th>
                                 </tr>
@@ -639,6 +640,12 @@
                                         <td>{{ doc.specialization }}</td>
                                         <td>{{ doc.room_no }}</td>
                                         <td>{{ doc.avg_consult_minutes }}</td>
+                                        <td class="small">
+                                            <span class="token-text fw-semibold">{{ booked_counts.get(doc.id, 0) }}</span>
+                                            /
+                                            <span class="token-text">{{ doc.max_patients_per_day if doc.max_patients_per_day is not none else 'Unlimited' }}</span>
+                                            booked today
+                                        </td>
                                         <td>
                                             {% if doc.is_active %}
                                                 <span class="status-badge status-completed">
@@ -726,7 +733,11 @@
                             <label for="doc-avg" class="form-label fw-semibold">Avg Minutes</label>
                             <input type="number" class="form-control" id="doc-avg" name="avg_consult_minutes" value="10" min="1" max="60" required>
                         </div>
-                        <div class="col-6 col-md-2 d-flex align-items-end">
+                        <div class="col-6 col-md-2">
+                            <label for="doc-max-patients" class="form-label fw-semibold">Max patients per day</label>
+                            <input type="number" class="form-control" id="doc-max-patients" name="max_patients_per_day" value="30" min="1" max="200" required>
+                        </div>
+                        <div class="col-12 col-md-2 d-flex align-items-end">
                             <button type="submit" class="btn btn-primary w-100">Add Doctor</button>
                         </div>
                     </form>

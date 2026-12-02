@@ -59,18 +59,38 @@
                             <li class="mb-2">
                                 <i class="fa-solid fa-door-open me-2"></i>Room <strong>{{ doc.room_no }}</strong>
                             </li>
-                            <li>
+                            <li class="mb-2">
                                 <i class="fa-solid fa-clock me-2"></i>~{{ doc.avg_consult_minutes }} min per patient
                             </li>
+                            {% set slots_left = slots_left_map.get(doc.id) %}
+                            {% if slots_left is not none %}
+                                <li>
+                                    {% if slots_left == 0 %}
+                                        <span class="status-badge status-skipped">
+                                            <i class="fa-solid fa-ban" aria-hidden="true"></i>
+                                            <span>Fully booked</span>
+                                        </span>
+                                    {% else %}
+                                        <i class="fa-solid fa-calendar-check me-2" aria-hidden="true"></i><strong class="token-text">{{ slots_left }}</strong> slots left
+                                    {% endif %}
+                                </li>
+                            {% endif %}
                         </ul>
 
-                        <a
-                            href="{{ url_for('book_appointment', doctor_id=doc.id) }}"
-                            class="btn btn-primary mt-auto w-100"
-                        >
-                            <i class="fa-solid fa-calendar-check"></i>
-                            <span>Book Appointment</span>
-                        </a>
+                        {% if slots_left is not none and slots_left == 0 %}
+                            <button type="button" class="btn btn-outline-secondary mt-auto w-100" disabled>
+                                <i class="fa-solid fa-ban"></i>
+                                <span>Fully booked</span>
+                            </button>
+                        {% else %}
+                            <a
+                                href="{{ url_for('book_appointment', doctor_id=doc.id) }}"
+                                class="btn btn-primary mt-auto w-100"
+                            >
+                                <i class="fa-solid fa-calendar-check"></i>
+                                <span>Book Appointment</span>
+                            </a>
+                        {% endif %}
                     </div>
                 </div>
             </div>
