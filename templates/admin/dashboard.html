@@ -339,6 +339,12 @@
                                                 <span class="text-muted fw-normal small">({{ req.patient.phone }})</span>
                                             </h3>
                                             <span class="role-pill">{{ req.department }}</span>
+                                            {% if item.no_active_in_dept %}
+                                                <span class="status-badge status-waiting ms-1">
+                                                    <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
+                                                    <span>No doctor in this department</span>
+                                                </span>
+                                            {% endif %}
                                         </div>
                                         <div class="text-end small text-muted">
                                             <div>{{ req.created_at.strftime('%Y-%m-%d %H:%M') }}</div>
@@ -355,10 +361,14 @@
                                                 <div class="col-12 col-sm-6">
                                                     <label for="assign-doc-{{ req.id }}" class="form-label small fw-semibold mb-1">Assign Doctor</label>
                                                     <select id="assign-doc-{{ req.id }}" name="doctor_id" class="form-select" required>
-                                                        {% for doc in item.ordered_doctors %}
-                                                            <option value="{{ doc.id }}">
-                                                                {{ doc.user.name }}, Room {{ doc.room_no }}, {{ waiting_counts.get(doc.id, 0) }} waiting today
-                                                            </option>
+                                                        {% for dept_label, dept_docs in item.grouped_doctors %}
+                                                            <optgroup label="{{ dept_label }}">
+                                                                {% for doc in dept_docs %}
+                                                                    <option value="{{ doc.id }}">
+                                                                        {{ doc.user.name }}, Room {{ doc.room_no }}, {{ waiting_counts.get(doc.id, 0) }} waiting today
+                                                                    </option>
+                                                                {% endfor %}
+                                                            </optgroup>
                                                         {% endfor %}
                                                     </select>
                                                 </div>
@@ -686,7 +696,23 @@
                         </div>
                         <div class="col-12 col-md-4">
                             <label for="doc-spec" class="form-label fw-semibold">Specialization</label>
-                            <input type="text" class="form-control" id="doc-spec" name="specialization" placeholder="e.g. Neurology" required>
+                            <select class="form-select" id="doc-spec" name="specialization" required>
+                                <option value="">Choose specialization...</option>
+                                {% for dept in department_options %}
+                                    <option value="{{ dept }}">{{ dept }}</option>
+                                {% endfor %}
+                                <option value="__other__">Other...</option>
+                            </select>
+                            <div id="doc-spec-other-wrap" class="mt-2 d-none">
+                                <label for="doc-spec-other" class="form-label small fw-semibold visually-hidden">Custom Specialization</label>
+                                <input
+                                    type="text"
+                                    class="form-control"
+                                    id="doc-spec-other"
+                                    name="specialization_other"
+                                    placeholder="Enter specialization"
+                                >
+                            </div>
                         </div>
                         <div class="col-6 col-md-2">
                             <label for="doc-room" class="form-label fw-semibold">Room</label>

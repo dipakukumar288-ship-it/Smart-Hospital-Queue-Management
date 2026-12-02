@@ -826,6 +826,28 @@ function initAdminTabsAndPatients() {
     });
 }
 
+// Admin Add Doctor form: toggle custom specialization text input when "Other..." is picked
+function initAddDoctorDepartmentToggle() {
+    const specSelect = document.getElementById("doc-spec");
+    const otherWrap = document.getElementById("doc-spec-other-wrap");
+    const otherInput = document.getElementById("doc-spec-other");
+    if (!specSelect || !otherWrap || !otherInput) return;
+
+    function syncOtherVisibility() {
+        const isOther = specSelect.value === "__other__";
+        otherWrap.classList.toggle("d-none", !isOther);
+        otherInput.required = isOther;
+        if (!isOther) {
+            otherInput.value = "";
+        } else {
+            otherInput.focus();
+        }
+    }
+
+    specSelect.addEventListener("change", syncOtherVisibility);
+    syncOtherVisibility();
+}
+
 document.addEventListener("DOMContentLoaded", () => {
     initFlashToasts();
     initConfirmDialogs();
@@ -838,4 +860,5 @@ document.addEventListener("DOMContentLoaded", () => {
     initDoctorConsole();
     initAdminDashboard();
     initAdminTabsAndPatients();
+    initAddDoctorDepartmentToggle();
 });

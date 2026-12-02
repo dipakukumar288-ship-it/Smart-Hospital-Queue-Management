@@ -118,7 +118,8 @@
             <p class="text-muted mb-4">
                 No active doctors match this department right now. Send a request and our staff will assign a doctor for you.
             </p>
-            <a href="{{ url_for('patient_dashboard') }}#request-doctor-card" class="btn btn-primary">
+            {% set req_href = url_for('patient_dashboard', department=selected_dept) if selected_dept and selected_dept != 'All' else url_for('patient_dashboard') %}
+            <a href="{{ req_href }}#request-doctor-card" class="btn btn-primary">
                 <i class="fa-solid fa-paper-plane" aria-hidden="true"></i>
                 <span>Request a doctor</span>
             </a>

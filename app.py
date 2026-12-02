@@ -19,15 +19,18 @@ from flask_login import (
     logout_user,
 )
 
+from migrate import ensure_schema
 from models.database import Appointment, ConsultRequest, Doctor, User, db
 from utils import (
     ACTIVE_QUEUE_STATUSES,
+    STANDARD_DEPARTMENTS,
     STATUS_BADGES,
     can_change,
     estimate_wait,
     generate_token,
     get_admin_stats,
     get_live_doctors_stats,
+    normalize_department,
 )
 
 # Create the Flask application instance
@@ -107,10 +110,11 @@ def role_required(role):
     return decorator
 
 
-# Ensure the instance folder exists and create database tables on startup
+# Ensure the instance folder exists and create/migrate database tables on startup
 os.makedirs(app.instance_path, exist_ok=True)
 with app.app_context():
     db.create_all()
+    ensure_schema(db)
 
 
 # Simple email regex for server-side format validation
@@ -252,6 +256,18 @@ def get_active_departments():
     ]
 
 
+def get_all_departments():
+    """Return standard departments plus any specialization ever used by a doctor."""
+    existing = [
+        normalize_department(row[0])
+        for row in db.session.query(Doctor.specialization).distinct().all()
+        if normalize_department(row[0])
+    ]
+    ordered = list(STANDARD_DEPARTMENTS)
+    extras = sorted({dept for dept in existing if dept not in ordered})
+    return ordered + extras
+
+
 @app.route("/patient")
 @role_required("patient")
 def patient_dashboard():
@@ -265,10 +281,18 @@ def patient_dashboard():
         .order_by(ConsultRequest.created_at.desc(), ConsultRequest.id.desc())
         .all()
     )
+    all_departments = get_all_departments()
+    requested_dept = normalize_department(request.args.get("department", ""))
+    selected_request_dept = (
+        requested_dept
+        if requested_dept in (set(all_departments) | {"Any Department"})
+        else ""
+    )
     return render_template(
         "patient/dashboard.html",
         appointments=appointments,
-        departments=get_active_departments(),
+        departments=all_departments,
+        selected_request_dept=selected_request_dept,
         consult_requests=consult_requests,
     )
 
@@ -315,12 +339,12 @@ def opd():
 @app.route("/request-doctor", methods=["POST"])
 @role_required("patient")
 def request_doctor():
-    department = request.form.get("department", "").strip()
+    department = normalize_department(request.form.get("department", ""))
     symptoms = request.form.get("symptoms", "").strip()
 
-    active_departments = get_active_departments()
-    if not department or department not in active_departments:
-        flash("Please select a valid active department.", "danger")
+    allowed_departments = set(get_all_departments()) | {"Any Department"}
+    if not department or department not in allowed_departments:
+        flash("Please select a valid department.", "danger")
         return redirect(url_for("patient_dashboard"))
 
     if len(symptoms) < 10 or len(symptoms) > 300:
@@ -1024,13 +1048,26 @@ def admin_dashboard():
     for req in pending_raw:
         wait_mins = max(0, round((now - req.created_at).total_seconds() / 60)) if req.created_at else 0
         dept_doctors = [d for d in active_doctors if d.specialization == req.department]
-        other_doctors = [d for d in active_doctors if d.specialization != req.department]
+        no_active_in_dept = (req.department == "Any Department") or (len(dept_doctors) == 0)
+
+        docs_by_dept = {}
+        for doc in active_doctors:
+            docs_by_dept.setdefault(doc.specialization, []).append(doc)
+
+        grouped_doctors = []
+        if dept_doctors:
+            grouped_doctors.append((req.department, dept_doctors))
+        for dept_name in sorted(docs_by_dept.keys()):
+            if dept_name != req.department:
+                grouped_doctors.append((dept_name, docs_by_dept[dept_name]))
+
         pending_requests.append(
             {
                 "req": req,
                 "wait_minutes": wait_mins,
                 "is_overdue": wait_mins > 15,
-                "ordered_doctors": dept_doctors + other_doctors,
+                "no_active_in_dept": no_active_in_dept,
+                "grouped_doctors": grouped_doctors,
             }
         )
         pending_patient_ids.add(req.patient_id)
@@ -1089,6 +1126,7 @@ def admin_dashboard():
         doctors=doctors_list,
         active_doctors=active_doctors,
         waiting_counts=waiting_counts,
+        department_options=get_all_departments(),
         users=users_list,
         pending_requests=pending_requests,
         history_requests=history_requests,
@@ -1263,7 +1301,10 @@ def admin_add_doctor():
     name = request.form.get("name", "").strip()
     email = request.form.get("email", "").strip().lower()
     password = request.form.get("password", "").strip()
-    specialization = request.form.get("specialization", "").strip()
+    specialization_raw = request.form.get("specialization", "").strip()
+    if specialization_raw == "__other__":
+        specialization_raw = request.form.get("specialization_other", "").strip()
+    specialization = normalize_department(specialization_raw)
     room_no = request.form.get("room_no", "").strip()
     prefix = request.form.get("prefix", "").strip()
     avg_minutes_raw = request.form.get("avg_consult_minutes", "").strip()

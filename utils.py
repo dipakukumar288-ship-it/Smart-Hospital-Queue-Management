@@ -17,6 +17,32 @@ STATUS_BADGES = {
     "Skipped": "danger",
 }
 
+# Standard hospital OPD departments (ordered for UI dropdowns)
+STANDARD_DEPARTMENTS = [
+    "General Medicine",
+    "Cardiology",
+    "Pediatrics",
+    "Orthopedics",
+    "Dermatology",
+    "ENT",
+    "Gynecology",
+    "Neurology",
+    "Ophthalmology",
+    "Dentistry",
+    "Psychiatry",
+]
+
+
+def normalize_department(text):
+    """Strip whitespace, collapse repeated spaces, and title-case department names."""
+    cleaned = " ".join((text or "").strip().split())
+    if not cleaned:
+        return ""
+    titled = cleaned.title()
+    if titled == "Ent":
+        return "ENT"
+    return titled
+
 # Statuses that represent patients still waiting or currently with the doctor
 ACTIVE_QUEUE_STATUSES = ("Waiting", "Called", "In Consultation")
 

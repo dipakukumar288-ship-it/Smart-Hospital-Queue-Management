@@ -99,8 +99,13 @@
                         <label for="req-department" class="form-label fw-semibold">Department</label>
                         <select class="form-select" id="req-department" name="department" required>
                             <option value="">Choose department...</option>
+                            <option value="Any Department" {% if selected_request_dept == 'Any Department' %}selected{% endif %}>
+                                Not sure / Any department
+                            </option>
                             {% for dept in departments %}
-                                <option value="{{ dept }}">{{ dept }}</option>
+                                <option value="{{ dept }}" {% if selected_request_dept == dept %}selected{% endif %}>
+                                    {{ dept }}
+                                </option>
                             {% endfor %}
                         </select>
                     </div>
